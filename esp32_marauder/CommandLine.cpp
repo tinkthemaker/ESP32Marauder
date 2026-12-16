@@ -758,7 +758,10 @@ void CommandLine::runCommand(String input) {
         return;
       }
 
-      Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"begin\",\"path\":\"%s\"}\n", path.c_str());
+      String path_escaped = path;
+      path_escaped.replace("\\", "\\\\");
+      path_escaped.replace("\"", "\\\"");
+      Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"begin\",\"path\":\"%s\"}\n", path_escaped.c_str());
       Serial.flush();
       #ifdef ARDUINO_USB_CDC_ON_BOOT
         Serial.setRxBufferSize(8192);
@@ -772,17 +775,17 @@ void CommandLine::runCommand(String input) {
       unsigned long last_rx = millis();
 
       while (end_crc.length() == 0 && error_code.length() == 0) {
+        if (millis() - last_rx > deadline_idle_ms) { error_code = "TIMEOUT"; break; }
         if (!Serial.available()) {
-          if (millis() - last_rx > deadline_idle_ms) error_code = "TIMEOUT";
           delay(1);
           continue;
         }
         String line = Serial.readStringUntil('\n');
         line.trim();
-        last_rx = millis();
         if (line.length() == 0) continue;
 
         if (line.startsWith("@MARAUDER:DATA:")) {
+          last_rx = millis();
           String b64 = line.substring(strlen("@MARAUDER:DATA:"));
           size_t enc_len = b64.length();
           uint8_t decoded[192 + 8];
@@ -790,7 +793,7 @@ void CommandLine::runCommand(String input) {
           int res = mbedtls_base64_decode(decoded, sizeof(decoded), &dec_len,
                                           (const unsigned char*)b64.c_str(), enc_len);
           if (res != 0 || dec_len > 192) { error_code = "BAD_DATA"; break; }
-          out.write(decoded, dec_len);
+          if (out.write(decoded, dec_len) != dec_len) { error_code = "WRITE_FAILED"; break; }
           crc = marauder::sdStreamCrc32Update(crc, decoded, dec_len);
           total += dec_len;
         }
@@ -800,6 +803,9 @@ void CommandLine::runCommand(String input) {
         }
       }
       out.close();
+      #ifdef ARDUINO_USB_CDC_ON_BOOT
+        Serial.setRxBufferSize(256);
+      #endif
 
       if (error_code.length() > 0 || end_crc.length() == 0) {
         SD.remove(path);
@@ -832,21 +838,25 @@ void CommandLine::runCommand(String input) {
       ? cmd_args.get(machine_arg + 1) : "";
     if (machine_arg >= 0 && !validTransactionId(transaction_id))
       machineResult(transaction_id, PROTOCOL_INFO_CMD, "error", "INVALID_TRANSACTION");
-    else if (machine_arg >= 0) {
+    else {
+      String tx_field = machine_arg >= 0
+        ? "\"tx\":\"" + transaction_id + "\","
+        : "";
       #ifdef HAS_SD
         Serial.printf(
-          "@MARAUDER:{\"protocol\":1,\"tx\":\"%s\",\"command\":\"protocolinfo\","
+          "@MARAUDER:{\"protocol\":1,%s\"command\":\"protocolinfo\","
           "\"status\":\"success\",\"code\":\"OK\",\"firmware\":\"%s\","
           "\"capabilities\":[\"spiffs-backup\",\"spiffs-backup-status\","
-          "\"spiffs-restore\",\"sd-stream\"],\"backupPath\":\"/spiffs\"}\n",
-          transaction_id.c_str(), version_number.c_str()
+          "\"spiffs-restore\",\"sd-stream\",\"sd-write\",\"sd-mgmt\","
+          "\"autorun\"],\"backupPath\":\"/spiffs\"}\n",
+          tx_field.c_str(), version_number.c_str()
         );
       #else
         Serial.printf(
-          "@MARAUDER:{\"protocol\":1,\"tx\":\"%s\",\"command\":\"protocolinfo\","
+          "@MARAUDER:{\"protocol\":1,%s\"command\":\"protocolinfo\","
           "\"status\":\"success\",\"code\":\"OK\",\"firmware\":\"%s\","
           "\"capabilities\":[]}\n",
-          transaction_id.c_str(), version_number.c_str()
+          tx_field.c_str(), version_number.c_str()
         );
       #endif
     }
@@ -1031,15 +1041,24 @@ void CommandLine::runCommand(String input) {
     int ss_sw = this->argSearch(&cmd_args, "-s"); // Set autorun command
     int cl_sw = this->argSearch(&cmd_args, "-c"); // Clear autorun command
 
-    if (cl_sw != -1) {
-      settings_obj.saveSetting<bool>("AutorunCmd", String(""));
-      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"success\",\"value\":\"\"}"));
-    }
-    else if (ss_sw != -1 && this->checkValueExists(&cmd_args, ss_sw)) {
+    // -s consumes the rest of the line, so it must win over -c: a stored
+    // command may itself take a -c flag (e.g. "sniffpmkid -c 1").
+    if (ss_sw != -1) {
+      if (!this->checkValueExists(&cmd_args, ss_sw)) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"error\",\"code\":\"ARGS_REQUIRED\"}"));
+        return;
+      }
       String autorun_value = "";
       for (int i = ss_sw + 1; i < cmd_args.size(); i++) {
         if (autorun_value.length() > 0) autorun_value += " ";
         autorun_value += cmd_args.get(i);
+      }
+      // Commands that restart the chip or block boot are unsafe to autorun.
+      String first_arg = cmd_args.get(ss_sw + 1);
+      if (first_arg == REBOOT_CMD || first_arg == UPDATE_CMD ||
+          first_arg == SD_WRITE_CMD || first_arg == "settings") {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"error\",\"code\":\"UNSAFE_CMD\"}"));
+        return;
       }
       if (settings_obj.saveSetting<bool>("AutorunCmd", autorun_value)) {
         String escaped = autorun_value;
@@ -1049,6 +1068,10 @@ void CommandLine::runCommand(String input) {
       }
       else
         Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"error\",\"code\":\"SAVE_FAILED\"}"));
+    }
+    else if (cl_sw != -1) {
+      settings_obj.saveSetting<bool>("AutorunCmd", String(""));
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"success\",\"value\":\"\"}"));
     }
     else {
       String current = settings_obj.loadSetting<String>("AutorunCmd");

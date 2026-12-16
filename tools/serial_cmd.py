@@ -1,6 +1,6 @@
 """serial_cmd.py — send one command to the Marauder CLI over USB serial.
 
-Usage: python serial_cmd.py "<command>" [read_seconds]
+Usage: python serial_cmd.py "<command>" [read_seconds] [port]   # port default COM3
 
 Notes:
   - Opening the port resets the ESP32-S3 (USB_UART_CHIP_RESET), so we wait

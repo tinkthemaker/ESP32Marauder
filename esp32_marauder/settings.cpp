@@ -653,6 +653,12 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
     jsonBuffer["Settings"][13]["range"]["min"] = false;
     jsonBuffer["Settings"][13]["range"]["max"] = true;
 
+    jsonBuffer["Settings"][14]["name"] = "AutorunCmd";
+    jsonBuffer["Settings"][14]["type"] = "String";
+    jsonBuffer["Settings"][14]["value"] = "";
+    jsonBuffer["Settings"][14]["range"]["min"] = "";
+    jsonBuffer["Settings"][14]["range"]["max"] = "";
+
     serializeJson(jsonBuffer, settingsFile);
     serializeJson(jsonBuffer, settings_string);
   } else {

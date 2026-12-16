@@ -54,7 +54,7 @@ partial file. Idle timeout between DATA lines is 15 s. Both commands return
 
 | Command | Purpose |
 |---|---|
-| `protocolinfo [--machine <id>]` | capability JSON (version, commands) |
+| `protocolinfo [--machine <id>]` | capability JSON (`--machine` adds a `tx` echo field) |
 | `ls <dir>` | list SD directory |
 | `stat <path>` | `size`, `dir`, `mtime` as framed JSON |
 | `md5 <path>` | md5 hex as framed JSON |
@@ -79,6 +79,10 @@ On every subsequent boot — USB host attached or not — the device prints
 `[Autorun] <cmd>` and runs it. `autorun` alone reports the current value;
 `autorun -c` clears it. Field workflow: set autorun once, power the unit
 from a battery bank, it captures continuously.
+
+Safety: `-s` consumes the rest of the line (a stored command may itself
+take a `-c` flag). Commands that restart the chip or block the boot path
+are rejected with `UNSAFE_CMD`: `reboot`, `update`, `sdwrite`, `settings`.
 
 ## Host tooling
 

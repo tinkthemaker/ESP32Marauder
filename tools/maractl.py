@@ -89,7 +89,11 @@ class Marauder:
         return out.decode("utf-8", "replace")
 
     def frames(self, timeout):
-        """Yield decoded lines until an sdstream/sdwrite terminal frame."""
+        """Yield decoded lines until an sdstream/sdwrite terminal frame.
+
+        `timeout` is an idle deadline — it resets on every received line so
+        large transfers aren't cut off mid-stream.
+        """
         buf = b""
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -102,6 +106,7 @@ class Marauder:
                 line = line.decode("utf-8", "replace").strip()
                 if not line:
                     continue
+                deadline = time.time() + timeout
                 yield line
                 if '"status":"success"' in line or '"status":"error"' in line:
                     return
@@ -241,7 +246,8 @@ def main():
             else:
                 ap.error("autorun [get|set <command>|clear]")
         elif args.sub == "protocolinfo":
-            print(m.command("protocolinfo", 3))
+            import os as _os
+            print(m.command(f"protocolinfo --machine maractl-{_os.getpid()}", 3))
     finally:
         m.close()
 
