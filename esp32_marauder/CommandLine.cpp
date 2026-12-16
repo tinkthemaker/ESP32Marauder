@@ -1,6 +1,7 @@
 #include "CommandLine.h"
 #include "SdStreamProtocol.h"
 #include "mbedtls/base64.h"
+#include "mbedtls/md5.h"
 
 // GCOVR_EXCL_START -- serial protocol output depends on Arduino Serial.
 namespace {
@@ -286,6 +287,11 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_LS_CMD);
     #ifdef HAS_SD
       Serial.println(HELP_SD_STREAM_CMD);
+      Serial.println(HELP_SD_RM_CMD);
+      Serial.println(HELP_SD_MKDIR_CMD);
+      Serial.println(HELP_SD_MV_CMD);
+      Serial.println(HELP_SD_STAT_CMD);
+      Serial.println(HELP_SD_MD5_CMD);
     #endif
     // GCOVR_EXCL_START -- hardware-only command help entry.
     Serial.println(HELP_PROTOCOL_INFO_CMD);
@@ -632,6 +638,98 @@ void CommandLine::runCommand(String input) {
       );
     #else
       Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"sdstream\",\"status\":\"error\",\"code\":\"SD_NOT_SUPPORTED\"}"));
+    #endif
+  }
+  // SD file management commands for agent/host control. All output is framed JSON.
+  else if (cmd_args.get(0) == SD_RM_CMD || cmd_args.get(0) == SD_MKDIR_CMD ||
+           cmd_args.get(0) == SD_MV_CMD || cmd_args.get(0) == SD_STAT_CMD ||
+           cmd_args.get(0) == SD_MD5_CMD) {
+    #ifdef HAS_SD
+      const String cmd = cmd_args.get(0);
+      if (wifi_scan_obj.scanning()) {
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"%s\",\"status\":\"error\",\"code\":\"BUSY\"}\n", cmd.c_str());
+        return;
+      }
+      if (!sd_obj.supported) {
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"%s\",\"status\":\"error\",\"code\":\"SD_NOT_READY\"}\n", cmd.c_str());
+        return;
+      }
+      String path = cmd_args.size() > 1 ? cmd_args.get(1) : "";
+      if (path.length() == 0) {
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"%s\",\"status\":\"error\",\"code\":\"PATH_REQUIRED\"}\n", cmd.c_str());
+        return;
+      }
+      if (!path.startsWith("/")) path = "/" + path;
+
+      if (cmd == SD_RM_CMD) {
+        File f = SD.open(path);
+        if (!f) {
+          Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"rm\",\"status\":\"error\",\"code\":\"NOT_FOUND\"}"));
+          return;
+        }
+        bool is_dir = f.isDirectory();
+        f.close();
+        bool ok = is_dir ? SD.rmdir(path) : SD.remove(path);
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"rm\",\"status\":\"%s\"%s}\n",
+                      ok ? "success" : "error",
+                      ok ? "" : ",\"code\":\"FAILED\"");
+      }
+      else if (cmd == SD_MKDIR_CMD) {
+        bool ok = SD.mkdir(path);
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"mkdir\",\"status\":\"%s\"%s}\n",
+                      ok ? "success" : "error",
+                      ok ? "" : ",\"code\":\"FAILED\"");
+      }
+      else if (cmd == SD_MV_CMD) {
+        if (cmd_args.size() < 3) {
+          Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"mv\",\"status\":\"error\",\"code\":\"ARGS_REQUIRED\"}"));
+          return;
+        }
+        String dest = cmd_args.get(2);
+        if (!dest.startsWith("/")) dest = "/" + dest;
+        bool ok = SD.rename(path, dest);
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"mv\",\"status\":\"%s\"%s}\n",
+                      ok ? "success" : "error",
+                      ok ? "" : ",\"code\":\"FAILED\"");
+      }
+      else if (cmd == SD_STAT_CMD) {
+        File f = SD.open(path);
+        if (!f) {
+          Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"stat\",\"status\":\"error\",\"code\":\"NOT_FOUND\"}"));
+          return;
+        }
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"stat\",\"status\":\"success\",\"size\":%u,\"dir\":%s,\"mtime\":%u}\n",
+                      static_cast<unsigned int>(f.size()),
+                      f.isDirectory() ? "true" : "false",
+                      static_cast<unsigned int>(f.getLastWrite()));
+        f.close();
+      }
+      else if (cmd == SD_MD5_CMD) {
+        File f = SD.open(path);
+        if (!f || f.isDirectory()) {
+          if (f) f.close();
+          Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"md5\",\"status\":\"error\",\"code\":\"NOT_FOUND\"}"));
+          return;
+        }
+        mbedtls_md5_context ctx;
+        mbedtls_md5_init(&ctx);
+        mbedtls_md5_starts(&ctx);
+        uint8_t buf[512];
+        while (f.available()) {
+          int n = f.read(buf, sizeof(buf));
+          if (n <= 0) break;
+          mbedtls_md5_update(&ctx, buf, n);
+        }
+        uint8_t digest[16];
+        mbedtls_md5_finish(&ctx, digest);
+        mbedtls_md5_free(&ctx);
+        f.close();
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"md5\",\"status\":\"success\",\"md5\":\""));
+        for (int i = 0; i < 16; i++) Serial.printf("%02x", digest[i]);
+        Serial.println(F("\"}"));
+      }
+    #else
+      Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"%s\",\"status\":\"error\",\"code\":\"SD_NOT_SUPPORTED\"}\n", cmd_args.get(0).c_str());
     #endif
   }
   // GCOVR_EXCL_START -- requires mounted SPIFFS and SD filesystems.
