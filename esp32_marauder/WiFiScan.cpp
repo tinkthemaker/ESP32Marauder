@@ -8,6 +8,7 @@
   #include "CsiMotionMonitor.h"
 #endif
 #include "ReconMission.h"
+#include "NeuralCore.h"
 #include "FoxHuntTarget.h"
 #include "BeaconFrame.h"
 #include "WdgResponse.h"
@@ -563,6 +564,7 @@ extern "C" {
               airtag.device_address = advertisedDevice->getAddress();
 
               marauder::memoryGuardedAdd(airtags, airtag);
+              neural_obj.queueAlertEvent("AIRTAG", mac.c_str(), (int8_t)rssi, 0);
 
               if (wifi_scan_obj.currentScanMode != BT_SCAN_AIRTAG_MON) {
                 #ifdef HAS_SCREEN
@@ -635,6 +637,7 @@ extern "C" {
               flipper.name = name;
               flipper.rssi = rssi;
               flipper.last_seen = millis();
+              neural_obj.queueAlertEvent("FLIPPER", name.length() ? name.c_str() : mac.c_str(), (int8_t)rssi, 0);
 
               marauder::memoryGuardedAdd(flippers, flipper);
 
@@ -671,6 +674,28 @@ extern "C" {
 
               memcpy(ble_device.mac, mac_char, sizeof(mac_char));
               wifi_scan_obj.retainBLEFoxHuntSubtype(advertisedDevice, ble_device);
+
+              {
+                uint16_t nm_mfg = 0;
+                if (advertisedDevice->haveManufacturerData()) {
+                  std::string md = advertisedDevice->getManufacturerData();
+                  if (md.length() >= 2)
+                    nm_mfg = (uint16_t)(uint8_t)md[0] | ((uint16_t)(uint8_t)md[1] << 8);
+                }
+                String nm_svc = "";
+                if (advertisedDevice->haveServiceUUID() && advertisedDevice->getServiceUUIDCount() > 0)
+                  nm_svc = advertisedDevice->getServiceUUID(0).toString().c_str();
+                neural_obj.queueBleEvent(mac_char, (int8_t)rssi,
+                                         name_length > 0 ? name.c_str() : "",
+                                         ble_device.device_type.c_str(),
+                                         nm_mfg, nm_svc.c_str());
+                if (ble_device.device_type == "AirTag" || ble_device.device_type == "Flipper" ||
+                    ble_device.device_type == "Flock" || ble_device.device_type == "Skimmer") {
+                  neural_obj.queueAlertEvent(ble_device.device_type.c_str(),
+                                             name_length > 0 ? name.c_str() : mac.c_str(),
+                                             (int8_t)rssi, 0);
+                }
+              }
 
               int device_match_check = wifi_scan_obj.seenBLEDevice(ble_device);
 
@@ -974,6 +999,7 @@ extern "C" {
                   #ifdef HAS_SCREEN
                     if(strcmp(advertisedDevice->getName().c_str(), bad_list[i].c_str()) == 0)
                     {
+                      neural_obj.queueAlertEvent("SKIMMER", name.c_str(), (int8_t)rssi, 0);
                       display_string.concat(text_table4[1]);
                       display_string.concat(" ");
                       display_string.concat(screenName(advertisedDevice->getName().c_str()));
@@ -1267,6 +1293,7 @@ extern "C" {
               airtag.device_address = advertisedDevice->getAddress();
 
               marauder::memoryGuardedAdd(airtags, airtag);
+              neural_obj.queueAlertEvent("AIRTAG", mac.c_str(), (int8_t)rssi, 0);
 
 
               if (wifi_scan_obj.currentScanMode != BT_SCAN_AIRTAG_MON) {
@@ -1327,6 +1354,7 @@ extern "C" {
               flipper.name = name;
               flipper.rssi = rssi;
               flipper.last_seen = millis();
+              neural_obj.queueAlertEvent("FLIPPER", name.length() ? name.c_str() : mac.c_str(), (int8_t)rssi, 0);
 
               marauder::memoryGuardedAdd(flippers, flipper);
 
@@ -1363,6 +1391,28 @@ extern "C" {
 
               memcpy(ble_device.mac, mac_char, sizeof(mac_char));
               wifi_scan_obj.retainBLEFoxHuntSubtype(advertisedDevice, ble_device);
+
+              {
+                uint16_t nm_mfg = 0;
+                if (advertisedDevice->haveManufacturerData()) {
+                  std::string md = advertisedDevice->getManufacturerData();
+                  if (md.length() >= 2)
+                    nm_mfg = (uint16_t)(uint8_t)md[0] | ((uint16_t)(uint8_t)md[1] << 8);
+                }
+                String nm_svc = "";
+                if (advertisedDevice->haveServiceUUID() && advertisedDevice->getServiceUUIDCount() > 0)
+                  nm_svc = advertisedDevice->getServiceUUID(0).toString().c_str();
+                neural_obj.queueBleEvent(mac_char, (int8_t)rssi,
+                                         name_length > 0 ? name.c_str() : "",
+                                         ble_device.device_type.c_str(),
+                                         nm_mfg, nm_svc.c_str());
+                if (ble_device.device_type == "AirTag" || ble_device.device_type == "Flipper" ||
+                    ble_device.device_type == "Flock" || ble_device.device_type == "Skimmer") {
+                  neural_obj.queueAlertEvent(ble_device.device_type.c_str(),
+                                             name_length > 0 ? name.c_str() : mac.c_str(),
+                                             (int8_t)rssi, 0);
+                }
+              }
 
               int device_match_check = wifi_scan_obj.seenBLEDevice(ble_device);
 
@@ -1578,6 +1628,7 @@ extern "C" {
             // Final decision on marking as Flock Penguin battery
             if ((wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial)) || (wifi_scan_obj.checkFlockOUI(mac_char))) {
               mac.toUpperCase();
+              neural_obj.queueAlertEvent("FLOCK", serial.length() ? serial.c_str() : mac.c_str(), (int8_t)rssi, 0);
 
               Serial.print((String)rssi + " " + mac + "\n Name: " + name + "\n Serial: ");
               Serial.println(serial.length() ? serial : "N/A");
@@ -1638,6 +1689,7 @@ extern "C" {
                   #ifdef HAS_SCREEN
                     if(strcmp(advertisedDevice->getName().c_str(), bad_list[i].c_str()) == 0)
                     {
+                      neural_obj.queueAlertEvent("SKIMMER", name.c_str(), (int8_t)rssi, 0);
                       display_string.concat(text_table4[1]);
                       display_string.concat(" ");
                       display_string.concat(screenName(name));
@@ -2769,6 +2821,7 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
       digitalWrite(ACT_LED_PIN, LOW);
     #endif
     StopScan(scan_mode);
+    neural_obj.onScanStopped();
   } else {
     #ifdef HAS_ACT_LED
       digitalWrite(ACT_LED_PIN, HIGH);
@@ -7500,6 +7553,14 @@ void WiFiScan::apSnifferCallbackFull(void* buf, wifi_promiscuous_pkt_type_t type
                             snifferPacket->rx_ctrl.channel, reason);
     }
 
+    if ((snifferPacket->payload[0] == 0xC0 || snifferPacket->payload[0] == 0xA0) && (len >= 26)) {
+      const uint16_t reason = snifferPacket->payload[24] |
+                              (static_cast<uint16_t>(snifferPacket->payload[25]) << 8);
+      neural_obj.queueDeauthEvent(&snifferPacket->payload[10], &snifferPacket->payload[4],
+                                  snifferPacket->rx_ctrl.rssi,
+                                  snifferPacket->rx_ctrl.channel, reason);
+    }
+
     if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_AP_STA) &&
         (snifferPacket->payload[0] == 0x40) && (len > 26)) {
       const uint8_t name_length = snifferPacket->payload[25];
@@ -7507,6 +7568,11 @@ void WiFiScan::apSnifferCallbackFull(void* buf, wifi_promiscuous_pkt_type_t type
         recon_obj.queueProbe(&snifferPacket->payload[10], snifferPacket->rx_ctrl.rssi,
                              snifferPacket->rx_ctrl.channel,
                              &snifferPacket->payload[26], name_length);
+        char nm_ssid[33] = {};
+        uint8_t clen = name_length < 32 ? name_length : 32;
+        memcpy(nm_ssid, &snifferPacket->payload[26], clen);
+        neural_obj.queueProbeEvent(&snifferPacket->payload[10], snifferPacket->rx_ctrl.rssi,
+                                   snifferPacket->rx_ctrl.channel, nm_ssid);
       }
     }
 
@@ -9120,6 +9186,9 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
 
           probe_req_essid = wifi_scan_obj.checkEmptyProbe(probe_req_essid);
 
+          neural_obj.queueProbeEvent(&snifferPacket->payload[10], snifferPacket->rx_ctrl.rssi,
+                                     snifferPacket->rx_ctrl.channel, probe_req_essid.c_str());
+
           display_string.concat(screenName(probe_req_essid));
 
           if (probe_req_essid.length() > 0) {
@@ -9341,6 +9410,11 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
   else if (wifi_scan_obj.currentScanMode == WIFI_SCAN_DEAUTH) {
     if (type == WIFI_PKT_MGMT) {
       if ((snifferPacket->payload[0] == 0xA0 || snifferPacket->payload[0] == 0xC0 )) {
+        const uint16_t reason = (len >= 26)
+          ? (snifferPacket->payload[24] | (static_cast<uint16_t>(snifferPacket->payload[25]) << 8))
+          : 0;
+        neural_obj.queueDeauthEvent(src_addr, dst_addr, snifferPacket->rx_ctrl.rssi,
+                                    snifferPacket->rx_ctrl.channel, reason);
         Serial.print(snifferPacket->rx_ctrl.rssi);
         Serial.print(F(" Ch: "));
         Serial.print((String)snifferPacket->rx_ctrl.channel + " ");

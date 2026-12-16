@@ -326,6 +326,58 @@ void Display::RunSetup() {
 void Display::drawBootSplash() {
   const int16_t width = tft.width();
   const int16_t height = tft.height();
+  #ifdef MARAUDER_CARDPUTER
+    const uint16_t nm_amber = 0xFD20;
+    const uint16_t nm_gold  = 0xFEA0;
+    const uint16_t nm_dim   = 0x7A40;
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextWrap(false);
+    tft.setFreeFont(NULL);
+
+    // Tactical corner brackets
+    tft.drawFastHLine(4, 4, 16, nm_dim);
+    tft.drawFastVLine(4, 4, 16, nm_dim);
+    tft.drawFastHLine(width - 20, 4, 16, nm_dim);
+    tft.drawFastVLine(width - 5, 4, 16, nm_dim);
+    tft.drawFastHLine(4, height - 5, 16, nm_dim);
+    tft.drawFastVLine(4, height - 20, 16, nm_dim);
+    tft.drawFastHLine(width - 20, height - 5, 16, nm_dim);
+    tft.drawFastVLine(width - 5, height - 20, 16, nm_dim);
+
+    // Geometric neural-hex node emblem on the left
+    const int16_t cx = 36;
+    const int16_t cy = height / 2 - 4;
+    const int16_t r = 20;
+    const int16_t px[6] = {cx, cx + 17, cx + 17, cx, cx - 17, cx - 17};
+    const int16_t py[6] = {cy - r, cy - 10, cy + 10, cy + r, cy + 10, cy - 10};
+    for (int i = 0; i < 6; ++i) {
+      int j = (i + 1) % 6;
+      tft.drawLine(px[i], py[i], px[j], py[j], nm_amber);
+      tft.drawLine(cx, cy, px[i], py[i], nm_dim);
+      tft.fillCircle(px[i], py[i], 2, nm_gold);
+    }
+    tft.fillCircle(cx, cy, 4, nm_gold);
+
+    tft.setTextSize(2);
+    tft.setTextColor(nm_gold, TFT_BLACK);
+    tft.setCursor(70, 22);
+    tft.print("NEURAL");
+    tft.setCursor(70, 42);
+    tft.print("MARAUDER");
+
+    tft.setTextSize(1);
+    tft.setTextColor(nm_amber, TFT_BLACK);
+    tft.setCursor(70, 68);
+    tft.print("CARDPUTER v1.0 // AI-NATIVE");
+
+    tft.setTextColor(nm_dim, TFT_BLACK);
+    tft.setCursor(70, 84);
+    tft.print(NEURAL_VERSION);
+
+    tft.setTextColor(nm_amber, TFT_BLACK);
+    tft.drawCentreString("INITIALIZING...", width / 2, height - 20, 1);
+    return;
+  #endif
   #ifdef MARAUDER_POOM
     tft.fillScreen(TFT_BLACK);
     tft.setTextWrap(false);
@@ -702,7 +754,11 @@ void Display::scrollScreenBuffer(bool down) {
 
 void Display::processAndPrintString(TFT_eSPI& tft, const String& originalString) {
   // Define colors
-  uint16_t text_color = TFT_GREEN; // Default text color
+  #ifdef MARAUDER_CARDPUTER
+    uint16_t text_color = 0xFD20; // Tactical Amber default
+  #else
+    uint16_t text_color = TFT_GREEN; // Default text color
+  #endif
   uint16_t background_color = TFT_BLACK; // Default background color
 
   String new_string = originalString;

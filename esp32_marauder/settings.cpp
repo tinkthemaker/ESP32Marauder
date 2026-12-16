@@ -69,6 +69,18 @@ static bool ensureAutorunSetting(DynamicJsonDocument& json) {
   return true;
 }
 
+static bool ensureBoolSetting(DynamicJsonDocument& json, const char* key, bool default_val) {
+  for (JsonObject setting : json["Settings"].as<JsonArray>())
+    if (strcmp(setting["name"] | "", key) == 0) return false;
+  JsonObject setting = json["Settings"].as<JsonArray>().createNestedObject();
+  setting["name"] = key;
+  setting["type"] = "bool";
+  setting["value"] = default_val;
+  setting["range"]["min"] = false;
+  setting["range"]["max"] = true;
+  return true;
+}
+
 static bool writeSettingsDocument(DynamicJsonDocument& json, String& cache) {
   File file = SPIFFS.open("/settings.json", FILE_WRITE);
   if (!file) return false;
@@ -114,6 +126,10 @@ void Settings::_buildCache() {
       _cache.EPDeauth = json["Settings"][i]["value"].as<bool>();
     else if (strcmp(name, "ChanHop") == 0)
       _cache.ChanHop = json["Settings"][i]["value"].as<bool>();
+    else if (strcmp(name, "StealthAudio") == 0)
+      _cache.StealthAudio = json["Settings"][i]["value"].as<bool>();
+    else if (strcmp(name, "AgentHud") == 0)
+      _cache.AgentHud = json["Settings"][i]["value"].as<bool>();
     else if (strcmp(name, "ClientSSID") == 0)
       _cache.ClientSSID = json["Settings"][i]["value"].as<String>();
     else if (strcmp(name, "ClientPW") == 0)
@@ -179,6 +195,12 @@ bool Settings::begin() {
   }
   if (ensureCensorSetting(jsonBuffer)) settings_changed = true;
   if (ensureAutorunSetting(jsonBuffer)) settings_changed = true;
+  if (ensureBoolSetting(jsonBuffer, "StealthAudio", false)) settings_changed = true;
+  #ifdef MARAUDER_CARDPUTER
+    if (ensureBoolSetting(jsonBuffer, "AgentHud", true)) settings_changed = true;
+  #else
+    if (ensureBoolSetting(jsonBuffer, "AgentHud", false)) settings_changed = true;
+  #endif
 
   // One-time, backward-compatible migration of the previous single profile.
   JsonArray saved_wifi = saved_wifi_setting["value"].as<JsonArray>();
@@ -301,6 +323,10 @@ template <> bool Settings::loadSetting<bool>(const char* key) {
     return _cache.EPDeauth;
   if (strcmp(key, "ChanHop") == 0)
     return _cache.ChanHop;
+  if (strcmp(key, "StealthAudio") == 0)
+    return _cache.StealthAudio;
+  if (strcmp(key, "AgentHud") == 0)
+    return _cache.AgentHud;
 
   // Unknown bool key: fall back to JSON so the setting can be auto-created.
   DynamicJsonDocument json(JSON_SETTING_SIZE);
@@ -346,6 +372,10 @@ template <> uint8_t Settings::loadSetting<uint8_t>(const char* key) {
 
   if (strcmp(key, "ChanHop") == 0)
     return (uint8_t)_cache.ChanHop;
+  if (strcmp(key, "StealthAudio") == 0)
+    return (uint8_t)_cache.StealthAudio;
+  if (strcmp(key, "AgentHud") == 0)
+    return (uint8_t)_cache.AgentHud;
 
   DynamicJsonDocument json(JSON_SETTING_SIZE);
   deserializeJson(json, this->json_settings_string);
@@ -410,6 +440,10 @@ template <> bool Settings::saveSetting<bool>(const char* key, bool value) {
         _cache.EPDeauth = value;
       else if (strcmp(key, "ChanHop") == 0)
         _cache.ChanHop = value;
+      else if (strcmp(key, "StealthAudio") == 0)
+        _cache.StealthAudio = value;
+      else if (strcmp(key, "AgentHud") == 0)
+        _cache.AgentHud = value;
 
       this->printJsonSettings(settings_string);
 
@@ -658,6 +692,22 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
     jsonBuffer["Settings"][14]["value"] = "";
     jsonBuffer["Settings"][14]["range"]["min"] = "";
     jsonBuffer["Settings"][14]["range"]["max"] = "";
+
+    jsonBuffer["Settings"][15]["name"] = "StealthAudio";
+    jsonBuffer["Settings"][15]["type"] = "bool";
+    jsonBuffer["Settings"][15]["value"] = false;
+    jsonBuffer["Settings"][15]["range"]["min"] = false;
+    jsonBuffer["Settings"][15]["range"]["max"] = true;
+
+    jsonBuffer["Settings"][16]["name"] = "AgentHud";
+    jsonBuffer["Settings"][16]["type"] = "bool";
+    #ifdef MARAUDER_CARDPUTER
+      jsonBuffer["Settings"][16]["value"] = true;
+    #else
+      jsonBuffer["Settings"][16]["value"] = false;
+    #endif
+    jsonBuffer["Settings"][16]["range"]["min"] = false;
+    jsonBuffer["Settings"][16]["range"]["max"] = true;
 
     serializeJson(jsonBuffer, settingsFile);
     serializeJson(jsonBuffer, settings_string);

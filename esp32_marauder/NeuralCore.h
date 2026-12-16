@@ -1,0 +1,242 @@
+#pragma once
+
+#ifndef NeuralCore_h
+#define NeuralCore_h
+
+#include "configs.h"
+#include <Arduino.h>
+
+// Tactical Amber 16-bit RGB565 palette
+#define NM_AMBER  0xFD20
+#define NM_GOLD   0xFEA0
+#define NM_DIM    0x7A40
+#define NM_DARK   0x20E0
+#define NM_BG     0x0000
+#define NM_RED    0xF800
+#define NM_GREEN  0x07E0
+
+// Cardputer v1.0 onboard I2S speaker (NS4168) & IR TX pins
+#define NM_I2S_BCLK 41
+#define NM_I2S_WS   43
+#define NM_I2S_DOUT 42
+#define NM_IR_PIN   44
+
+#define NM_EVENT_QUEUE_SIZE 16
+#define NM_BLE_LRU_SIZE     64
+#define NM_WATCHLIST_MAX    16
+#define NM_MISSION_MAX_STEPS 8
+
+enum NeuralEventType : uint8_t {
+  NM_EVT_NONE = 0,
+  NM_EVT_BLE = 1,
+  NM_EVT_PROBE = 2,
+  NM_EVT_DEAUTH = 3,
+  NM_EVT_ALERT = 4
+};
+
+struct NeuralQueuedEvent {
+  NeuralEventType type;
+  uint8_t mac[6];
+  uint8_t mac2[6];
+  int8_t rssi;
+  uint8_t channel;
+  uint16_t extra;     // mfg_id (BLE) or reason (deauth)
+  char text1[33];     // name (BLE), ssid (probe), kind (alert)
+  char text2[24];     // device_type (BLE), detail (alert)
+  char text3[16];     // service_uuid short (BLE)
+};
+
+struct NeuralWatchItem {
+  bool used;
+  bool is_mac;
+  char pattern[33];
+  uint32_t last_hit_ms;
+};
+
+struct NeuralMissionStep {
+  char cmd[48];
+  uint32_t duration_ms;
+};
+
+struct NeuralBleLruEntry {
+  uint8_t mac[6];
+  uint32_t last_logged_ms;
+  bool used;
+};
+
+class NeuralCore {
+ public:
+  void RunSetup();
+  void main(uint32_t currentTime);
+
+  // Lock-free callback-safe event enqueueing (zero heap, zero Serial/SD I/O)
+  void queueBleEvent(const uint8_t mac[6], int8_t rssi, const char* name,
+                     const char* device_type, uint16_t mfg_id, const char* svc_uuid);
+  void queueProbeEvent(const uint8_t mac[6], int8_t rssi, uint8_t channel, const char* ssid);
+  void queueDeauthEvent(const uint8_t src_mac[6], const uint8_t dst_mac[6],
+                        int8_t rssi, uint8_t channel, uint16_t reason);
+  void queueAlertEvent(const char* kind, const char* detail, int8_t rssi, uint8_t channel);
+
+  // Audio (NS4168 I2S on Cardputer v1.0)
+  void playTone(uint16_t freq_hz, uint16_t dur_ms, float vol = 0.22f);
+  void playChime();
+  void playBeep();
+  void playAlert();
+  void playSiren();
+  bool isAudioMuted() const;
+  bool setAudioMuted(bool muted);
+
+  // IR TX (GPIO44 on Cardputer v1.0)
+  bool sendIrNec(uint16_t addr, uint8_t cmd);
+  bool sendIrRaw(uint32_t freq_hz, const uint16_t* timings, size_t count);
+
+  // HUD & Display
+  bool isHudActive() const { return hud_active; }
+  void setHudActive(bool active);
+  void handleHudKeys(uint32_t currentTime);
+  void renderHud(bool force = false);
+  bool isBacklightBlanked() const { return backlight_blanked; }
+
+  // Streaming & BLE JSONL Logger
+  void setStreamJson(bool enabled) { stream_json = enabled; }
+  bool isStreamJson() const { return stream_json; }
+  bool startBleLog();
+  void stopBleLog();
+  bool isBleLogActive() const { return ble_log_active; }
+  const char* bleLogPath() const { return ble_log_path; }
+  uint32_t bleLoggedTotal() const { return ble_logged_total; }
+  uint32_t bleLoggedUnique() const { return ble_logged_unique; }
+
+  // Profiles & Timed Missions
+  bool runProfile(const String& name);
+  bool startMission(const String& spec, bool loop_mission);
+  void stopMission(bool internal_step = false);
+  bool isMissionActive() const { return mission_active; }
+  String missionStatusJson() const;
+  const char* activeProfileName() const { return active_profile; }
+
+  // Watchlist (persisted in SPIFFS /neural_watchlist.json)
+  bool addWatchItem(bool is_mac, const String& pattern);
+  bool removeWatchItem(int index);
+  void clearWatchlist();
+  String watchlistJson() const;
+  int watchCount() const;
+
+  // Status / Telemetry / Notifications
+  void notifySyncActivity();
+  void notifyManualLedOverride(bool manual) { manual_led_override = manual; }
+  void onScanStopped();
+  void refreshSdStats(bool force = false);
+  uint32_t sdFreeMb() const { return sd_free_mb; }
+  uint32_t sdTotalMb() const { return sd_total_mb; }
+  uint32_t deauthTotal() const { return deauth_total; }
+  uint32_t alertTotal() const { return alert_total; }
+  String statusJson();
+
+  static String escapeJson(const String& s);
+  static String macToStr(const uint8_t mac[6]);
+
+ private:
+  void drainEvents(uint32_t currentTime);
+  void processBleLog(const NeuralQueuedEvent& evt, uint32_t now);
+  void checkWatchlist(const char* mac_str, const char* text_str, uint32_t now);
+  void triggerAlert(const char* kind, const char* detail, int8_t rssi, uint8_t channel, bool siren = false);
+  void updateLed(uint32_t currentTime);
+  void updateMission(uint32_t currentTime);
+  void loadWatchlist();
+  void saveWatchlist();
+
+  // Ring buffer
+  NeuralQueuedEvent event_queue[NM_EVENT_QUEUE_SIZE] = {};
+  volatile uint8_t evt_head = 0;
+  volatile uint8_t evt_tail = 0;
+
+  // BLE JSONL logger state
+  bool ble_log_active = false;
+  char ble_log_path[32] = {};
+  uint32_t ble_logged_total = 0;
+  uint32_t ble_logged_unique = 0;
+  uint8_t ble_pending_flush = 0;
+  uint32_t ble_last_flush_ms = 0;
+  NeuralBleLruEntry ble_lru[NM_BLE_LRU_SIZE] = {};
+  uint8_t ble_lru_cursor = 0;
+
+  // Watchlist & Deauth watchdog
+  NeuralWatchItem watchlist[NM_WATCHLIST_MAX] = {};
+  uint32_t deauth_window_start_ms = 0;
+  uint16_t deauth_window_count = 0;
+  uint32_t last_deauth_alarm_ms = 0;
+  uint32_t deauth_total = 0;
+  uint32_t alert_total = 0;
+
+  // Alert banner state
+  char last_alert_text[44] = {};
+  uint32_t last_alert_ms = 0;
+  uint32_t last_sync_ms = 0;
+
+  // Stream / Profile / Mission
+  bool stream_json = false;
+  char active_profile[20] = "IDLE";
+  bool mission_active = false;
+  bool mission_loop = false;
+  bool mission_stopping_step = false;
+  uint8_t mission_step_count = 0;
+  uint8_t mission_step_idx = 0;
+  uint32_t mission_step_start_ms = 0;
+  NeuralMissionStep mission_steps[NM_MISSION_MAX_STEPS] = {};
+
+  // LED & HUD state
+  bool manual_led_override = false;
+  uint32_t last_led_ms = 0;
+  uint8_t last_led_r = 255;
+  uint8_t last_led_g = 255;
+  uint8_t last_led_b = 255;
+
+  bool hud_active = false;
+  bool hud_needs_full_redraw = true;
+  bool backlight_blanked = false;
+  uint32_t last_hud_ms = 0;
+  uint32_t last_key_ms = 0;
+
+  struct HudCache {
+    int bat = -999;
+    char mode_line[28] = {};
+    uint8_t ch = 255;
+    int ap = -1;
+    int sta = -1;
+    int probe = -1;
+    int ble = -1;
+    uint32_t ble_log = 0xFFFFFFFFUL;
+    uint32_t deauth = 0xFFFFFFFFUL;
+    bool sd_ok = false;
+    uint32_t sd_mb = 0xFFFFFFFFUL;
+    int8_t gps_state = -1;
+    int8_t muted = -1;
+    int8_t led_on = -1;
+    int8_t alert_active = -1;
+    char banner_text[44] = {};
+    void reset() {
+      bat = -999;
+      mode_line[0] = '\0';
+      ch = 255;
+      ap = sta = probe = ble = -1;
+      ble_log = deauth = 0xFFFFFFFFUL;
+      sd_ok = false;
+      sd_mb = 0xFFFFFFFFUL;
+      gps_state = -1;
+      muted = -1;
+      led_on = -1;
+      alert_active = -1;
+      banner_text[0] = '\0';
+    }
+  } hud_cache;
+
+  // SD stats cache (updated safely when not scanning)
+  uint32_t sd_free_mb = 0;
+  uint32_t sd_total_mb = 0;
+  uint32_t last_sd_check_ms = 0;
+};
+
+extern NeuralCore neural_obj;
+
+#endif

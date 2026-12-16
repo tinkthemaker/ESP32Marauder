@@ -73,6 +73,16 @@ const char PROGMEM SD_MD5_CMD[] = "md5";
 const char PROGMEM SD_WRITE_CMD[] = "sdwrite";
 const char PROGMEM AUTORUN_CMD[] = "autorun";
 const char PROGMEM PROTOCOL_INFO_CMD[] = "protocolinfo";
+const char PROGMEM PING_INFO_CMD[] = "ping";
+const char PROGMEM STATUS_CMD[] = "status";
+const char PROGMEM STREAM_CMD[] = "stream";
+const char PROGMEM BLELOG_CMD[] = "blelog";
+const char PROGMEM PROFILE_CMD[] = "profile";
+const char PROGMEM MISSION_CMD[] = "mission";
+const char PROGMEM WATCHLIST_CMD[] = "watchlist";
+const char PROGMEM AUDIO_CMD[] = "audio";
+const char PROGMEM IR_CMD[] = "ir";
+const char PROGMEM HUD_CMD[] = "hud";
 const char PROGMEM BACKUP_SPIFFS_CMD[] = "backupspiffs";
 const char PROGMEM BACKUP_STATUS_CMD[] = "backupstatus";
 const char PROGMEM RESTORE_SPIFFS_CMD[] = "restorespiffs";
@@ -166,6 +176,16 @@ const char PROGMEM HELP_SD_MD5_CMD[] = "md5 <file> - md5 hex digest as framed js
 const char PROGMEM HELP_SD_WRITE_CMD[] = "sdwrite <file> - receive framed base64 data and write to SD";
 const char PROGMEM HELP_AUTORUN_CMD[] = "autorun [-s <cli command>] [-c] - run a CLI command on boot";
 const char PROGMEM HELP_PROTOCOL_INFO_CMD[] = "protocolinfo [--machine <transaction-id>]";
+const char PROGMEM HELP_PING_INFO_CMD[] = "ping - fast framed liveness check";
+const char PROGMEM HELP_STATUS_CMD[] = "status - device telemetry as framed json";
+const char PROGMEM HELP_STREAM_CMD[] = "stream <on|off|status> - toggle NDJSON live scan stream";
+const char PROGMEM HELP_BLELOG_CMD[] = "blelog <start|stop|status> - BLE JSONL SD inventory logger";
+const char PROGMEM HELP_PROFILE_CMD[] = "profile <list|run <probe|ble|watchdog|wardrive|stealth>>";
+const char PROGMEM HELP_MISSION_CMD[] = "mission <start <spec> [--loop]|stop|status>";
+const char PROGMEM HELP_WATCHLIST_CMD[] = "watchlist <list|add <mac|ssid> <val>|rm <idx>|clear>";
+const char PROGMEM HELP_AUDIO_CMD[] = "audio <beep|alert|siren|chime|mute|unmute|status>";
+const char PROGMEM HELP_IR_CMD[] = "ir <nec <addr_hex> <cmd_hex>|raw <freq_hz> <us,...>>";
+const char PROGMEM HELP_HUD_CMD[] = "hud <on|off|toggle> - Cardputer Agent HUD";
 const char PROGMEM HELP_BACKUP_SPIFFS_CMD[] = "backupspiffs [--machine <transaction-id>] - copy SPIFFS to /spiffs on SD";
 const char PROGMEM HELP_BACKUP_STATUS_CMD[] = "backupstatus [--machine <transaction-id>] - inspect /spiffs on SD";
 const char PROGMEM HELP_RESTORE_SPIFFS_CMD[] = "restorespiffs [--machine <transaction-id>] - restore SPIFFS from /spiffs on SD";
@@ -265,7 +285,17 @@ class CommandLine {
     int argSearch(LinkedList<String>* cmd_args, const char* key);
     void startScanFromCLI(int scan_mode, uint16_t color, const char* scan_name);
 
-    #ifndef MARAUDER_V8
+    #ifdef MARAUDER_CARDPUTER
+    const char* ascii_art =
+    "\r\n"
+    "  _   _ _____ _   _ ____      _    _     \r\n"
+    " | \\ | | ____| | | |  _ \\    / \\  | |    \r\n"
+    " |  \\| |  _| | | | | |_) |  / _ \\ | |    \r\n"
+    " | |\\  | |___| |_| |  _ <  / ___ \\| |___ \r\n"
+    " |_| \\_|_____|\\___/|_| \\_\\/_/   \\_\\_____|\r\n"
+    "  MARAUDER // CARDPUTER v1.0 AI-NATIVE   \r\n"
+    "\r\n";
+    #elif !defined(MARAUDER_V8)
     const char* ascii_art =
     "\r\n"
     "              @@@@@@                        \r\n"

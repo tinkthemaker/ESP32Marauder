@@ -1,4 +1,5 @@
 #include "MenuFunctions.h"
+#include "NeuralCore.h"
 #include "MenuMarquee.h"
 #include "CommandLine.h"
 #include "OwnedListLifecycle.h"
@@ -282,6 +283,13 @@ void MenuFunctions::displayMenuButtons() {
 // Function to check menu input
 void MenuFunctions::main(uint32_t currentTime)
 {
+  #ifdef MARAUDER_CARDPUTER
+    if (neural_obj.isHudActive()) {
+      neural_obj.handleHudKeys(currentTime);
+      return;
+    }
+  #endif
+
   if (lazy_menu_release_pending && lazy_menu_release_pending != current_menu) {
     this->releaseLazyMenu(lazy_menu_release_pending);
     lazy_menu_release_pending = nullptr;
@@ -1206,6 +1214,13 @@ void MenuFunctions::main(uint32_t currentTime)
       #endif
 
       #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
+      #ifdef MARAUDER_CARDPUTER
+      if ((this->isKeyPressed('h') || this->isKeyPressed('H')) &&
+          wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF) {
+        neural_obj.setHudActive(true);
+        return;
+      }
+      #endif
       if (this->isKeyPressed('`') || this->isKeyPressed(KEY_BACKSPACE)
           #ifdef HAS_FACES_KEYBOARD
             || this->isKeyPressed('n') || this->isKeyPressed('N')
@@ -1306,13 +1321,20 @@ void MenuFunctions::battery(bool initial)
 {
   #ifdef HAS_BATTERY
     uint16_t the_color;
-    if (battery_obj.i2c_supported)
+    if (battery_obj.i2c_supported || battery_obj.has_adc_battery)
     {
       // Could use int compare maybe idk
-      if (((String)battery_obj.battery_level != "25") && ((String)battery_obj.battery_level != "0"))
-        the_color = TFT_GREEN;
-      else
-        the_color = TFT_RED;
+      #ifdef MARAUDER_CARDPUTER
+        if (battery_obj.battery_level > 25)
+          the_color = 0xFD20;
+        else
+          the_color = TFT_RED;
+      #else
+        if (((String)battery_obj.battery_level != "25") && ((String)battery_obj.battery_level != "0"))
+          the_color = TFT_GREEN;
+        else
+          the_color = TFT_RED;
+      #endif
 
       if ((battery_obj.battery_level != battery_obj.old_level) || (initial)) {
         battery_obj.old_level = battery_obj.battery_level;
@@ -1320,16 +1342,8 @@ void MenuFunctions::battery(bool initial)
       }
 
       display_obj.tft.setCursor(0, 1);
-      /*if (!this->disable_touch) {
-        display_obj.tft.drawXBitmap(SB_TOUCH_X,
-                                    0,
-                                    menu_icons[STATUS_BAT],
-                                    16,
-                                    16,
-                                    STATUSBAR_COLOR,
-                                    the_color);
-      }*/
       #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+        display_obj.tft.setTextColor(the_color, STATUSBAR_COLOR, true);
         display_obj.tft.drawString((String)battery_obj.battery_level + "%", SB_BAT_X, 0, 1);
       #else
         display_obj.tft.drawString((String)battery_obj.battery_level + "%", SB_BAT_X, 0, 2);

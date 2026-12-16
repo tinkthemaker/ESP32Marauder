@@ -11,3 +11,4 @@ __pycache__/
 deps/*
 !deps/.gitkeep
 build/
+captures/

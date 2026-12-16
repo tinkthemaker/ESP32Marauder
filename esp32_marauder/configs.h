@@ -67,6 +67,8 @@
   #define JSON_SETTING_SIZE 6144
 
 #define MARAUDER_VERSION "v1.21.2"
+#define NEURAL_BRAND     "NEURAL MARAUDER"
+#define NEURAL_VERSION   "v1.21.2-NM1"
 
   #define GRAPH_REFRESH   100
 
@@ -250,9 +252,10 @@
     #define HAS_MINI_KB
     #define HAS_BT
     #define HAS_BUTTONS
-    //#define HAS_NEOPIXEL_LED
+    #define HAS_NEOPIXEL_LED
     //#define HAS_PWR_MGMT
-    //#define HAS_BATTERY
+    #define HAS_BATTERY
+    #define BATTERY_ADC_PIN 10
     #define HAS_SCREEN
     #define HAS_MINI_SCREEN
     #define HAS_SD
@@ -262,12 +265,6 @@
     #define HAS_NIMBLE_2
     #define HAS_IDF_3
     #define HAS_DIRECT_UPLOAD
-
-    #ifdef MARAUDER_CARDPUTER_ADV
-      #define HAS_BATTERY
-      #define BATTERY_ADC_PIN 10
-      #define HAS_NEOPIXEL_LED
-    #endif
   #endif
 
   #ifdef MARAUDER_MINI
@@ -1445,7 +1442,11 @@
       #define GREENBUTTON_W (FRAME_W/2)
       #define GREENBUTTON_H FRAME_H
     
-      #define STATUSBAR_COLOR 0x4A49
+      #ifdef MARAUDER_CARDPUTER
+        #define STATUSBAR_COLOR 0x20E0
+      #else
+        #define STATUSBAR_COLOR 0x4A49
+      #endif
 
     #endif
 
@@ -3063,7 +3064,7 @@
       #define PIN 27
     #elif defined(MARAUDER_PANCAKE)
       #define PIN 27
-    #elif defined(MARAUDER_CARDPUTER_ADV)
+    #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
       #define PIN 21
     #elif defined(MARAUDER_M5_NANO_C6)
       #define PIN 20

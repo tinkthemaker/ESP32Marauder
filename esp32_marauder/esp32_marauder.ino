@@ -41,6 +41,7 @@ https://www.online-utility.org/image/convert/to/XBM
 #include "settings.h"
 #include "CommandLine.h"
 #include "ReconMission.h"
+#include "NeuralCore.h"
 #if defined(HAS_CSI_MOTION)
   #include "CsiMotionMonitor.h"
 #endif
@@ -140,6 +141,7 @@ Buffer buffer_obj;
 Settings settings_obj;
 CommandLine cli_obj;
 ReconMission recon_obj;
+NeuralCore neural_obj;
 #if defined(HAS_CSI_MOTION)
   CsiMotionMonitor csi_motion_obj;
 #endif
@@ -509,6 +511,7 @@ void setup()
   wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
   
   cli_obj.RunSetup();
+  neural_obj.RunSetup();
 
   String autorun_cmd = settings_obj.loadSetting<String>("AutorunCmd");
   if (autorun_cmd.length() > 0) {
@@ -585,8 +588,14 @@ void loop()
     // final writer so later SPI activity cannot leave it latched white.
     led_obj.refresh();
   #elif defined(HAS_NEOPIXEL_LED)
-    led_obj.main(currentTime);
+    #ifdef MARAUDER_CARDPUTER
+      if (led_obj.getMode() == MODE_RAINBOW) led_obj.main(currentTime);
+    #else
+      led_obj.main(currentTime);
+    #endif
   #endif
+
+  neural_obj.main(currentTime);
 
   #ifdef MARAUDER_POOM
     display_obj.tft.display();

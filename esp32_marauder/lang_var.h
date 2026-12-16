@@ -46,7 +46,11 @@ PROGMEM const char text1_2[] = "SSID: ";
 PROGMEM const char text1_3[] = "Password:";
 PROGMEM const char text1_4[] = "Setting disabled";
 PROGMEM const char text1_5[] = "Setting on";
+#ifdef MARAUDER_CARDPUTER
+PROGMEM const char text1_6[] = "NEURAL MARAUDER ";
+#else
 PROGMEM const char text1_6[] = "ESP32 Marauder ";
+#endif
 PROGMEM const char text1_7[] = "WiFi ";
 PROGMEM const char text1_8[] = "Bad USB ";
 PROGMEM const char text1_9[] = "Device ";

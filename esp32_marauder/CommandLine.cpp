@@ -1,4 +1,5 @@
 #include "CommandLine.h"
+#include "NeuralCore.h"
 #include "SdStreamProtocol.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/md5.h"
@@ -257,8 +258,10 @@ void CommandLine::startScanFromCLI(int scan_mode, uint16_t color, const char* sc
   Serial.print(F(". Stop with "));
   Serial.println(STOPSCAN_CMD);
   #ifdef HAS_SCREEN
-    display_obj.clearScreen();
-    menu_function_obj.drawStatusBar();
+    if (!neural_obj.isHudActive()) {
+      display_obj.clearScreen();
+      menu_function_obj.drawStatusBar();
+    }
   #endif
   wifi_scan_obj.StartScan(scan_mode, color);
 }
@@ -297,6 +300,16 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_AUTORUN_CMD);
     // GCOVR_EXCL_START -- hardware-only command help entry.
     Serial.println(HELP_PROTOCOL_INFO_CMD);
+    Serial.println(HELP_PING_INFO_CMD);
+    Serial.println(HELP_STATUS_CMD);
+    Serial.println(HELP_STREAM_CMD);
+    Serial.println(HELP_BLELOG_CMD);
+    Serial.println(HELP_PROFILE_CMD);
+    Serial.println(HELP_MISSION_CMD);
+    Serial.println(HELP_WATCHLIST_CMD);
+    Serial.println(HELP_AUDIO_CMD);
+    Serial.println(HELP_IR_CMD);
+    Serial.println(HELP_HUD_CMD);
     #ifdef HAS_SD
       Serial.println(HELP_BACKUP_SPIFFS_CMD);
       Serial.println(HELP_BACKUP_STATUS_CMD);
@@ -394,6 +407,7 @@ void CommandLine::runCommand(String input) {
       delay(100);
     }
 
+    neural_obj.stopMission(false);
     wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
     recon_obj.stop();
 
@@ -406,8 +420,12 @@ void CommandLine::runCommand(String input) {
 
     // If we don't do this, the text and button coordinates will be off
     #ifdef HAS_SCREEN
-      display_obj.init();
-      menu_function_obj.changeMenu(menu_function_obj.current_menu);
+      if (neural_obj.isHudActive()) {
+        neural_obj.renderHud(true);
+      } else {
+        display_obj.init();
+        menu_function_obj.changeMenu(menu_function_obj.current_menu);
+      }
     #endif
   }
   else if (cmd_args.get(0) == RECON_CMD) {
@@ -546,12 +564,18 @@ void CommandLine::runCommand(String input) {
         //Serial.println(b);
         led_obj.setColor(r, g, b);
         led_obj.setMode(MODE_CUSTOM);
+        neural_obj.notifyManualLedOverride(true);
       }
       else if (pat_arg != -1) {
         String pat_name = cmd_args.get(pat_arg + 1);
         pat_name.toLowerCase();
         if (pat_name == "rainbow") {
+          neural_obj.notifyManualLedOverride(false);
           led_obj.setMode(MODE_RAINBOW);
+        }
+        else if (pat_name == "auto") {
+          neural_obj.notifyManualLedOverride(false);
+          led_obj.setMode(MODE_CUSTOM);
         }
       }
     #endif
@@ -559,8 +583,59 @@ void CommandLine::runCommand(String input) {
   // ls command
   else if (cmd_args.get(0) == LS_CMD) {
     #ifdef HAS_SD
-      if (cmd_args.size() > 1)
-        sd_obj.listDir(cmd_args.get(1));
+      bool json_mode = this->argSearch(&cmd_args, "--json") != -1;
+      String path = "/";
+      for (int i = 1; i < cmd_args.size(); ++i) {
+        if (cmd_args.get(i) != "--json") {
+          path = cmd_args.get(i);
+          break;
+        }
+      }
+      if (!path.startsWith("/")) path = "/" + path;
+
+      if (!json_mode) {
+        sd_obj.listDir(path);
+      } else {
+        if (!sd_obj.supported) {
+          Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"ls\",\"status\":\"error\",\"code\":\"SD_NOT_READY\"}"));
+          return;
+        }
+        if (wifi_scan_obj.scanning()) {
+          Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"ls\",\"status\":\"error\",\"code\":\"BUSY\"}"));
+          return;
+        }
+        File dir = SD.open(path);
+        if (!dir || !dir.isDirectory()) {
+          if (dir) dir.close();
+          Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"ls\",\"status\":\"error\",\"code\":\"NOT_FOUND\"}"));
+          return;
+        }
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"ls\",\"status\":\"success\",\"path\":\""));
+        Serial.print(NeuralCore::escapeJson(path));
+        Serial.print(F("\",\"entries\":["));
+        bool first = true;
+        File entry = dir.openNextFile();
+        while (entry) {
+          if (!first) Serial.print(',');
+          first = false;
+          String ep = String(entry.path());
+          String en = ep;
+          int slash = en.lastIndexOf('/');
+          if (slash >= 0) en = en.substring(slash + 1);
+          Serial.printf(
+            "{\"name\":\"%s\",\"path\":\"%s\",\"dir\":%s,\"size\":%u,\"mtime\":%u}",
+            NeuralCore::escapeJson(en).c_str(),
+            NeuralCore::escapeJson(ep).c_str(),
+            entry.isDirectory() ? "true" : "false",
+            static_cast<unsigned int>(entry.size()),
+            static_cast<unsigned int>(entry.getLastWrite())
+          );
+          entry.close();
+          entry = dir.openNextFile();
+        }
+        dir.close();
+        Serial.println(F("]}"));
+      }
     #endif
   }
   // Stream an SD file through a machine-readable, base64-framed serial protocol.
@@ -633,6 +708,7 @@ void CommandLine::runCommand(String input) {
       }
 
       crc = marauder::sdStreamCrc32Finish(crc);
+      neural_obj.notifySyncActivity();
       Serial.printf(
         "@MARAUDER:{\"protocol\":1,\"command\":\"sdstream\",\"status\":\"success\","
         "\"bytes\":%u,\"crc32\":\"%08x\"}\n",
@@ -825,6 +901,7 @@ void CommandLine::runCommand(String input) {
         return;
       }
 
+      neural_obj.notifySyncActivity();
       Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"success\",\"bytes\":%u,\"crc32\":\"%s\"}\n",
                     static_cast<unsigned int>(total), crc_hex);
     #else
@@ -845,17 +922,23 @@ void CommandLine::runCommand(String input) {
       #ifdef HAS_SD
         Serial.printf(
           "@MARAUDER:{\"protocol\":1,%s\"command\":\"protocolinfo\","
-          "\"status\":\"success\",\"code\":\"OK\",\"firmware\":\"%s\","
+          "\"status\":\"success\",\"code\":\"OK\",\"brand\":\"NEURAL MARAUDER\","
+          "\"firmware\":\"%s\","
           "\"capabilities\":[\"spiffs-backup\",\"spiffs-backup-status\","
           "\"spiffs-restore\",\"sd-stream\",\"sd-write\",\"sd-mgmt\","
-          "\"autorun\"],\"backupPath\":\"/spiffs\"}\n",
+          "\"autorun\",\"ping\",\"status\",\"ls-json\",\"list-json\","
+          "\"ndjson-stream\",\"ble-jsonl\",\"profiles\",\"missions\","
+          "\"watchlist\",\"audio\",\"ir\",\"agent-hud\",\"battery\",\"neopixel\"],"
+          "\"backupPath\":\"/spiffs\"}\n",
           tx_field.c_str(), version_number.c_str()
         );
       #else
         Serial.printf(
           "@MARAUDER:{\"protocol\":1,%s\"command\":\"protocolinfo\","
-          "\"status\":\"success\",\"code\":\"OK\",\"firmware\":\"%s\","
-          "\"capabilities\":[]}\n",
+          "\"status\":\"success\",\"code\":\"OK\",\"brand\":\"NEURAL MARAUDER\","
+          "\"firmware\":\"%s\","
+          "\"capabilities\":[\"ping\",\"status\",\"list-json\",\"ndjson-stream\","
+          "\"profiles\",\"missions\",\"watchlist\"]}\n",
           tx_field.c_str(), version_number.c_str()
         );
       #endif
@@ -1080,6 +1163,191 @@ void CommandLine::runCommand(String input) {
       escaped.replace("\"", "\\\"");
       Serial.println("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"success\",\"value\":\"" + escaped + "\"}");
     }
+  }
+
+  else if (cmd_args.get(0) == PING_INFO_CMD) {
+    Serial.printf(
+      "@MARAUDER:{\"protocol\":1,\"command\":\"ping\",\"status\":\"success\","
+      "\"brand\":\"NEURAL MARAUDER\",\"version\":\"%s\",\"uptime_ms\":%lu,"
+      "\"scanning\":%s}\n",
+      NEURAL_VERSION, (unsigned long)millis(),
+      wifi_scan_obj.scanning() ? "true" : "false"
+    );
+  }
+  else if (cmd_args.get(0) == STATUS_CMD) {
+    Serial.println(neural_obj.statusJson());
+  }
+  else if (cmd_args.get(0) == STREAM_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
+    act.toLowerCase();
+    if (act == "on") neural_obj.setStreamJson(true);
+    else if (act == "off") neural_obj.setStreamJson(false);
+    else if (act != "status") {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"stream\",\"status\":\"error\",\"code\":\"INVALID_ARG\"}"));
+      return;
+    }
+    Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"stream\",\"status\":\"success\",\"enabled\":%s}\n",
+                  neural_obj.isStreamJson() ? "true" : "false");
+  }
+  else if (cmd_args.get(0) == BLELOG_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
+    act.toLowerCase();
+    if (act == "start") {
+      if (!neural_obj.startBleLog()) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"blelog\",\"status\":\"error\",\"code\":\"SD_NOT_READY\"}"));
+        return;
+      }
+    } else if (act == "stop") {
+      neural_obj.stopBleLog();
+    } else if (act != "status") {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"blelog\",\"status\":\"error\",\"code\":\"INVALID_ARG\"}"));
+      return;
+    }
+    Serial.printf(
+      "@MARAUDER:{\"protocol\":1,\"command\":\"blelog\",\"status\":\"success\","
+      "\"active\":%s,\"path\":\"%s\",\"logged\":%lu,\"unique\":%lu}\n",
+      neural_obj.isBleLogActive() ? "true" : "false",
+      NeuralCore::escapeJson(neural_obj.bleLogPath()).c_str(),
+      (unsigned long)neural_obj.bleLoggedTotal(),
+      (unsigned long)neural_obj.bleLoggedUnique()
+    );
+  }
+  else if (cmd_args.get(0) == PROFILE_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "list";
+    act.toLowerCase();
+    if (act == "list") {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"profiles\":[\"probe\",\"ble\",\"watchdog\",\"wardrive\",\"stealth\"]}"));
+    } else if (act == "run" && cmd_args.size() >= 3) {
+      String pname = cmd_args.get(2);
+      if (neural_obj.runProfile(pname)) {
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"active\":\"%s\"}\n",
+                      NeuralCore::escapeJson(pname).c_str());
+      } else {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"error\",\"code\":\"UNKNOWN_PROFILE\"}"));
+      }
+    } else {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"error\",\"code\":\"ARGS_REQUIRED\"}"));
+    }
+  }
+  else if (cmd_args.get(0) == MISSION_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
+    act.toLowerCase();
+    if (act == "start" && cmd_args.size() >= 3) {
+      bool loop_m = this->argSearch(&cmd_args, "--loop") != -1;
+      if (neural_obj.startMission(cmd_args.get(2), loop_m)) {
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"mission\",\"status\":\"success\",\"mission\":"));
+        Serial.print(neural_obj.missionStatusJson());
+        Serial.println("}");
+      } else {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"mission\",\"status\":\"error\",\"code\":\"INVALID_OR_LOW_SD\"}"));
+      }
+    } else if (act == "stop") {
+      neural_obj.stopMission(false);
+      if (wifi_scan_obj.scanning()) {
+        wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
+        recon_obj.stop();
+      }
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"mission\",\"status\":\"success\",\"active\":false}"));
+    } else {
+      Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"mission\",\"status\":\"success\",\"mission\":"));
+      Serial.print(neural_obj.missionStatusJson());
+      Serial.println("}");
+    }
+  }
+  else if (cmd_args.get(0) == WATCHLIST_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "list";
+    act.toLowerCase();
+    if (act == "add" && cmd_args.size() >= 4) {
+      String kind = cmd_args.get(2);
+      kind.toLowerCase();
+      String pat = "";
+      for (int i = 3; i < cmd_args.size(); ++i) {
+        if (pat.length()) pat += " ";
+        pat += cmd_args.get(i);
+      }
+      bool ok = false;
+      if (kind == "mac") ok = neural_obj.addWatchItem(true, pat);
+      else if (kind == "ssid") ok = neural_obj.addWatchItem(false, pat);
+      else {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"watchlist\",\"status\":\"error\",\"code\":\"INVALID_TYPE\"}"));
+        return;
+      }
+      if (!ok) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"watchlist\",\"status\":\"error\",\"code\":\"FULL_OR_INVALID\"}"));
+        return;
+      }
+    } else if (act == "rm" && cmd_args.size() >= 3) {
+      if (!neural_obj.removeWatchItem(cmd_args.get(2).toInt())) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"watchlist\",\"status\":\"error\",\"code\":\"NOT_FOUND\"}"));
+        return;
+      }
+    } else if (act == "clear") {
+      neural_obj.clearWatchlist();
+    } else if (act != "list") {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"watchlist\",\"status\":\"error\",\"code\":\"ARGS_REQUIRED\"}"));
+      return;
+    }
+    Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"watchlist\",\"status\":\"success\",\"items\":"));
+    Serial.print(neural_obj.watchlistJson());
+    Serial.println("}");
+  }
+  else if (cmd_args.get(0) == AUDIO_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
+    act.toLowerCase();
+    if (act == "mute") neural_obj.setAudioMuted(true);
+    else if (act == "unmute") neural_obj.setAudioMuted(false);
+    else if (act == "beep") neural_obj.playBeep();
+    else if (act == "chime") neural_obj.playChime();
+    else if (act == "alert") neural_obj.playAlert();
+    else if (act == "siren") neural_obj.playSiren();
+    else if (act != "status") {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"audio\",\"status\":\"error\",\"code\":\"INVALID_ARG\"}"));
+      return;
+    }
+    Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"audio\",\"status\":\"success\",\"muted\":%s}\n",
+                  neural_obj.isAudioMuted() ? "true" : "false");
+  }
+  else if (cmd_args.get(0) == IR_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "";
+    act.toLowerCase();
+    if (act == "nec" && cmd_args.size() >= 4) {
+      uint16_t addr = (uint16_t)strtoul(cmd_args.get(2).c_str(), nullptr, 16);
+      uint8_t cmd = (uint8_t)strtoul(cmd_args.get(3).c_str(), nullptr, 16);
+      bool ok = neural_obj.sendIrNec(addr, cmd);
+      Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"ir\",\"status\":\"%s\",\"proto\":\"nec\",\"addr\":\"0x%04x\",\"cmd\":\"0x%02x\"}\n",
+                    ok ? "success" : "error", (unsigned)addr, (unsigned)cmd);
+    } else if (act == "raw" && cmd_args.size() >= 4) {
+      uint32_t freq = (uint32_t)cmd_args.get(2).toInt();
+      String seq = cmd_args.get(3);
+      uint16_t timings[64];
+      size_t n = 0;
+      int pos = 0;
+      while (pos < (int)seq.length() && n < 64) {
+        int c = seq.indexOf(',', pos);
+        String tok = (c < 0) ? seq.substring(pos) : seq.substring(pos, c);
+        pos = (c < 0) ? seq.length() : c + 1;
+        long v = tok.toInt();
+        if (v > 0 && v <= 65535) timings[n++] = (uint16_t)v;
+      }
+      bool ok = neural_obj.sendIrRaw(freq, timings, n);
+      Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"ir\",\"status\":\"%s\",\"proto\":\"raw\",\"pulses\":%u}\n",
+                    ok ? "success" : "error", (unsigned)n);
+    } else {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"ir\",\"status\":\"error\",\"code\":\"ARGS_REQUIRED\"}"));
+    }
+  }
+  else if (cmd_args.get(0) == HUD_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "toggle";
+    act.toLowerCase();
+    if (act == "on") neural_obj.setHudActive(true);
+    else if (act == "off") neural_obj.setHudActive(false);
+    else if (act == "toggle") neural_obj.setHudActive(!neural_obj.isHudActive());
+    else {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"hud\",\"status\":\"error\",\"code\":\"INVALID_ARG\"}"));
+      return;
+    }
+    Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"hud\",\"status\":\"success\",\"active\":%s}\n",
+                  neural_obj.isHudActive() ? "true" : "false");
   }
 
   else if (cmd_args.get(0) == REBOOT_CMD)
@@ -2008,9 +2276,94 @@ void CommandLine::runCommand(String input) {
     int fl_sw = this->argSearch(&cmd_args, "-f");
     int pn_sw = this->argSearch(&cmd_args, "-x");
     int ms_sw = this->argSearch(&cmd_args, "-m");
+    bool json_mode = this->argSearch(&cmd_args, "--json") != -1;
 
+    if (json_mode) {
+      if (ap_sw != -1) {
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"list\",\"kind\":\"ap\",\"status\":\"success\",\"items\":["));
+        for (int i = 0; i < access_points->size(); i++) {
+          AccessPoint ap = access_points->get(i);
+          if (i > 0) Serial.print(',');
+          Serial.printf(
+            "{\"index\":%d,\"ssid\":\"%s\",\"bssid\":\"%s\",\"ch\":%u,\"rssi\":%d,\"selected\":%s}",
+            i, NeuralCore::escapeJson(ap.essid).c_str(),
+            NeuralCore::macToStr(ap.bssid).c_str(),
+            (unsigned)ap.channel, (int)ap.rssi, ap.selected ? "true" : "false"
+          );
+        }
+        Serial.println(F("]}"));
+      }
+      else if (bt_sw != -1) {
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"list\",\"kind\":\"ble\",\"status\":\"success\",\"items\":["));
+        for (int i = 0; i < ble_devices->size(); i++) {
+          BleDevice d = ble_devices->get(i);
+          if (i > 0) Serial.print(',');
+          Serial.printf(
+            "{\"index\":%d,\"mac\":\"%s\",\"rssi\":%d,\"name\":\"%s\",\"type\":\"%s\"}",
+            i, NeuralCore::macToStr(d.mac).c_str(), (int)d.rssi,
+            NeuralCore::escapeJson(d.name).c_str(),
+            NeuralCore::escapeJson(d.device_type).c_str()
+          );
+        }
+        Serial.println(F("]}"));
+      }
+      else if (pr_sw != -1) {
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"list\",\"kind\":\"probe\",\"status\":\"success\",\"items\":["));
+        for (int i = 0; i < probe_req_ssids->size(); i++) {
+          ProbeReqSsid p = probe_req_ssids->get(i);
+          if (i > 0) Serial.print(',');
+          Serial.printf("{\"index\":%d,\"ssid\":\"%s\",\"requests\":%d}",
+                        i, NeuralCore::escapeJson(p.essid).c_str(), (int)p.requests);
+        }
+        Serial.println(F("]}"));
+      }
+      else if (cl_sw != -1) {
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"list\",\"kind\":\"sta\",\"status\":\"success\",\"items\":["));
+        bool first = true;
+        for (int x = 0; x < access_points->size(); x++) {
+          AccessPoint ap = access_points->get(x);
+          for (int i = 0; i < ap.stations->size(); i++) {
+            int si = ap.stations->get(i);
+            Station st = stations->get(si);
+            if (!first) Serial.print(',');
+            first = false;
+            Serial.printf(
+              "{\"index\":%d,\"mac\":\"%s\",\"ap_index\":%d,\"ap_ssid\":\"%s\",\"selected\":%s}",
+              si, NeuralCore::macToStr(st.mac).c_str(), x,
+              NeuralCore::escapeJson(ap.essid).c_str(),
+              st.selected ? "true" : "false"
+            );
+          }
+        }
+        Serial.println(F("]}"));
+      }
+      else if (at_sw != -1) {
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"list\",\"kind\":\"airtag\",\"status\":\"success\",\"items\":["));
+        for (int i = 0; i < airtags->size(); i++) {
+          AirTag a = airtags->get(i);
+          if (i > 0) Serial.print(',');
+          Serial.printf("{\"index\":%d,\"mac\":\"%s\",\"rssi\":%d}",
+                        i, NeuralCore::escapeJson(a.mac).c_str(), (int)a.rssi);
+        }
+        Serial.println(F("]}"));
+      }
+      else if (fl_sw != -1) {
+        Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"list\",\"kind\":\"flipper\",\"status\":\"success\",\"items\":["));
+        for (int i = 0; i < flippers->size(); i++) {
+          Flipper f = flippers->get(i);
+          if (i > 0) Serial.print(',');
+          Serial.printf("{\"index\":%d,\"mac\":\"%s\",\"name\":\"%s\",\"rssi\":%d}",
+                        i, NeuralCore::escapeJson(f.mac).c_str(),
+                        NeuralCore::escapeJson(f.name).c_str(), (int)f.rssi);
+        }
+        Serial.println(F("]}"));
+      }
+      else {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"list\",\"status\":\"error\",\"code\":\"UNSUPPORTED_KIND\"}"));
+      }
+    }
     // List APs
-    if (ap_sw != -1) {
+    else if (ap_sw != -1) {
       for (int i = 0; i < access_points->size(); i++) {
         AccessPoint access_point = access_points->get(i);
         if (access_point.selected) {

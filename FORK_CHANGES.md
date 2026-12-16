@@ -1,51 +1,79 @@
 # Fork changes vs upstream (justcallmekoko/ESP32Marauder v1.21.2)
 
 Branch `cardputer-usb-cli`, base commit `4a03269` (upstream merge v1.21.2).
-Scope: M5Stack Cardputer target only (`-DMARAUDER_CARDPUTER`). All changes
-are additive; no upstream feature is removed or altered in behavior.
+Scope: M5Stack Cardputer v1.0 target (`-DMARAUDER_CARDPUTER`). All changes are
+additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
 
-## Build
+## Identity & Hardware Unlocks (`NEURAL MARAUDER v1.21.2-NM1`)
 
-- `tools/build_cardputer_usb.sh` — arduino-cli build mirroring the upstream
-  release CI (esp32 core 3.3.4, `PartitionScheme=min_spiffs,FlashSize=8M,
-  PSRAM=disabled`, pinned library deps in `deps/`), plus **`CDCOnBoot=cdc`**
-  in the FQBN. This single flag routes `Serial` to the USB-C port, which is
-  what makes the whole CLI reachable without a UART adapter.
-- `tools/flash_cardputer.sh` — esptool write of the merged image to COM3.
-- `tools/serial_cmd.py` — minimal one-shot serial command helper.
-- `tools/maractl.py` — full host client (sniff/ls/stat/md5/rm/download/
-  upload/autorun/protocolinfo) with frame parsing and CRC verification.
-- `platform.txt` in the esp32 core is patched with `-Wl,-zmuldefs`
-  (same as upstream CI; required for the link to succeed).
+- **Tactical Amber Theme & Branding** (`configs.h`, `Display.cpp`, `lang_var.h`,
+  `CommandLine.h`, `MenuFunctions.cpp`):
+  - Custom `NEURAL MARAUDER` vector boot splash on the 240×135 ST7789 display
+    with neural-hex emblem, Tactical Amber (`0xFD20` / `0xFEA0` / `0x7A40`)
+    palette, dark-amber status bar (`0x20E0`), and compact serial ASCII banner.
+- **Cardputer v1.0 Onboard Hardware Unlocks** (`configs.h`, `MenuFunctions.cpp`):
+  - Enabled `HAS_BATTERY` (`BATTERY_ADC_PIN 10`) and `HAS_NEOPIXEL_LED` (`PIN 21`)
+    for `MARAUDER_CARDPUTER` (previously gated to `MARAUDER_CARDPUTER_ADV` only).
+  - Updated `MenuFunctions::battery()` so ADC battery readings render in the
+    status bar without requiring an I2C fuel gauge.
 
-## Source (`esp32_marauder/`)
+## `NeuralCore` Subsystem (`esp32_marauder/NeuralCore.h`, `NeuralCore.cpp`)
 
-### `CommandLine.h` / `CommandLine.cpp`
-New admin commands, all with `@MARAUDER:{...}` framed-JSON output and
-`wifi_scan_obj.scanning()` BUSY guards, behind `#ifdef HAS_SD` where noted:
+- **NS4168 I2S Speaker (`GPIO41/43/42`)**: Short-tone synthesizer (`playTone`,
+  `playChime`, `playBeep`, `playAlert`, `playSiren`) that shuts down I2S after
+  each tone to eliminate idle hiss and respects the persisted `StealthAudio`
+  setting.
+- **IR Transmitter (`GPIO44`)**: 38 kHz NEC (`ir nec <addr> <cmd>`) and raw
+  timing sequence transmitter (`ir raw <freq_hz> <us,...>`) via ESP32 LEDC.
+- **State-Driven NeoPixel Status LED**: Throttled non-blocking LED status
+  (breathing amber idle, pulsing amber/cyan scanning, green sync flash, red
+  alert blink) without interfering with manual `led -s` / `led -p rainbow`.
+- **Lock-Free Event Queue & Watchdogs**: Fixed-size POD ring buffer fed from
+  Wi-Fi/NimBLE callbacks (`WiFiScan.cpp`) and drained safely on `loop()`:
+  - **BLE JSONL SD Logger** (`/ble/ble_<N>.jsonl`) with 64-entry 5 s MAC
+    deduplication LRU.
+  - **Deauth Burst Watchdog** (alerts on >=5 deauth/disassoc frames in 5 s).
+  - **Persistent Watchlist** (`/neural_watchlist.json` on SPIFFS, up to 16 MAC
+    prefix or SSID substring rules).
+  - **NDJSON Live Stream** (`stream on|off` -> `@MARAUDER:{"event":...}`).
+- **Field Profiles & Timed Missions**: `probe`, `ble`, `watchdog`, `wardrive`,
+  and `stealth` profiles; `mission start <spec> [--loop]` with SD low-space
+  guard (<16 MB free).
+- **Tactical Amber Agent HUD**: Live 240×135 telemetry screen (USB/battery,
+  profile/mission countdown, channel, AP/STA/probe/BLE/deauth counts, SD/GPS/
+  audio/LED strip, alert banner, and hotkeys `[1]-[4]`, `[X]` stop, `[M]` mute,
+  `[B]` blank, `[H]` toggle menu).
 
-- `rm` / `mkdir` / `mv` / `stat` / `md5` — SD file management (HAS_SD)
-- `sdwrite <path>` — host→device upload; framed base64 `DATA`/`END` lines
-  symmetric with upstream `sdstream`, CRC32-verified, partial files removed
-  on failure, 15 s idle timeout. Enlarges the USB-CDC RX buffer to 8 KiB
-  while receiving (default 256 B drops DATA lines). (HAS_SD)
-- `autorun [-s <cmd>] [-c]` — persisted boot-time command
+## Serial CLI & Settings (`CommandLine.h/.cpp`, `settings.h/.cpp`, `esp32_marauder.ino`)
 
-### `Settings.h` / `Settings.cpp`
-- New `AutorunCmd` String setting: cache field, `_buildCache` parse,
-  `loadSetting<String>` / `saveSetting` String-overload wiring, and an
-  `ensureAutorunSetting()` migration in `begin()` so the entry is added to
-  existing `settings.json` files without wiping them.
+- Original fork commands: `rm`, `mkdir`, `mv`, `stat`, `md5`, `sdwrite`,
+  `autorun [-s <cmd>] [-c]`.
+- Added AI-native framed `@MARAUDER:` commands: `ping`, `status`,
+  `ls [path] [--json]`, `list -a/-c/-b/-p/-t/-f [--json]`, `stream`, `blelog`,
+  `profile`, `mission`, `watchlist`, `audio`, `ir`, `hud`, and expanded
+  `protocolinfo`.
+- Added persisted `StealthAudio` and `AgentHud` boolean settings with
+  non-destructive SPIFFS migration in `Settings::begin()`.
 
-### `esp32_marauder.ino`
-- `setup()`: after `cli_obj.RunSetup()`, loads `AutorunCmd` and runs it via
-  `cli_obj.runCommand()` when non-empty.
+## Host Tooling (`tools/`)
 
-## Verified on device
+- `tools/maractl.py` — Zero-reset USB-CDC client (holds DTR/RTS low + `ping`
+  probe), structured JSON wrappers, and recursive `sync [--prune] [--ingest]`.
+- `tools/marauder_ingest.py` — Pure-Python stdlib PCAP (802.11 + Radiotap), BLE
+  JSONL, and Recon (`RCN1`/`PRB1`/`REL1`) ingest into SQLite with SHA-256
+  idempotency and built-in OUI vendor lookup.
+- `tools/marauder_mcp.py` — Zero-dependency MCP stdio server keeping a
+  persistent serial link to the Cardputer and exposing 16 tools for AI agents.
 
-- `help`, `protocolinfo`, `recon`, `sniffprobe` → `/probe_N.pcap` capture
-- `sdstream` download of a real pcap; `rm/mkdir/mv/stat/md5` incl. error paths
-- `sdwrite` round trip: 1000-byte binary uploads byte-perfect (md5 match),
-  corrupt CRC rejected with `CRC_MISMATCH` and no partial file
-- `autorun -s sniffprobe`: reboot → `[Autorun]` fires → live capture with no
-  host attached; `autorun -c` clears
+## Verified on device (M5Stack Cardputer v1.0 on `COM3`)
+
+- Compiled cleanly (`esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs,FlashSize=8M,PSRAM=disabled`,
+  `1,783,183` bytes / 90% program storage, `84,652` bytes / 25% dynamic RAM).
+- Flashed via `tools/flash_cardputer.sh` and verified live:
+  - Zero-reset `ping` (`~880 ms` round-trip without rebooting; continuous `uptime_ms`).
+  - `status` reporting `NEURAL MARAUDER`, `v1.21.2-NM1`, `battery_pct: 100`,
+    `sd_ready: true`, `hud_active: true`.
+  - `protocolinfo`, `ls / --json`, `watchlist` CRUD, `audio beep`, `hud on`.
+  - `profile run ble` (5 s capture -> 15 live BLE devices + `/ble/ble_0.jsonl`
+    written on SD) -> `maractl.py sync --ingest` -> `marauder_ingest.py summary`.
+- All 35 Python unit tests (`test_neural_marauder.py` + upstream suites) passing.

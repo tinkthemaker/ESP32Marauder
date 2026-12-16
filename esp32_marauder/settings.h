@@ -54,6 +54,8 @@ class Settings {
       bool  EnableLED     = true;
       bool  EPDeauth      = false;
       bool  ChanHop       = false;
+      bool  StealthAudio  = false;
+      bool  AgentHud      = true;
       String ClientSSID   = "";
       String ClientPW     = "";
       String wu           = "";
