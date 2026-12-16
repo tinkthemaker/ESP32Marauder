@@ -59,6 +59,7 @@ class Settings {
       String wu           = "";
       String wt           = "";
       String wdg_key      = "";
+      String AutorunCmd   = "";
     } _cache;
 
     void _buildCache();  // parse json_settings_string -> _cache

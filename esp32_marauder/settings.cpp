@@ -57,6 +57,18 @@ static bool ensureCensorSetting(DynamicJsonDocument& json) {
   return true;
 }
 
+static bool ensureAutorunSetting(DynamicJsonDocument& json) {
+  for (JsonObject setting : json["Settings"].as<JsonArray>())
+    if (strcmp(setting["name"] | "", "AutorunCmd") == 0) return false;
+  JsonObject setting = json["Settings"].as<JsonArray>().createNestedObject();
+  setting["name"] = "AutorunCmd";
+  setting["type"] = "String";
+  setting["value"] = "";
+  setting["range"]["min"] = "";
+  setting["range"]["max"] = "";
+  return true;
+}
+
 static bool writeSettingsDocument(DynamicJsonDocument& json, String& cache) {
   File file = SPIFFS.open("/settings.json", FILE_WRITE);
   if (!file) return false;
@@ -112,6 +124,8 @@ void Settings::_buildCache() {
       _cache.wt = json["Settings"][i]["value"].as<String>();
     else if (strcmp(name, WDG_KEY_NAME) == 0)
       _cache.wdg_key = json["Settings"][i]["value"].as<String>();
+    else if (strcmp(name, "AutorunCmd") == 0)
+      _cache.AutorunCmd = json["Settings"][i]["value"].as<String>();
   }
 }
 
@@ -164,6 +178,7 @@ bool Settings::begin() {
     settings_changed = true;
   }
   if (ensureCensorSetting(jsonBuffer)) settings_changed = true;
+  if (ensureAutorunSetting(jsonBuffer)) settings_changed = true;
 
   // One-time, backward-compatible migration of the previous single profile.
   JsonArray saved_wifi = saved_wifi_setting["value"].as<JsonArray>();
@@ -241,6 +256,8 @@ template <> String Settings::loadSetting<String>(const char* key) {
     return _cache.wt;
   if (strcmp(key, WDG_KEY_NAME) == 0)
     return _cache.wdg_key;
+  if (strcmp(key, "AutorunCmd") == 0)
+    return _cache.AutorunCmd;
 
   // Unknown String key: fall back to JSON so the setting can be auto-created.
   DynamicJsonDocument json(JSON_SETTING_SIZE);
@@ -445,6 +462,8 @@ template <> bool Settings::saveSetting<bool>(const char* key, String value) {
         _cache.wt = value;
       else if (strcmp(key, WDG_KEY_NAME) == 0)
         _cache.wdg_key = value;
+      else if (strcmp(key, "AutorunCmd") == 0)
+        _cache.AutorunCmd = value;
 
       this->printJsonSettings(settings_string);
 
