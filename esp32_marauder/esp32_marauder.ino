@@ -509,6 +509,13 @@ void setup()
   wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
   
   cli_obj.RunSetup();
+
+  String autorun_cmd = settings_obj.loadSetting<String>("AutorunCmd");
+  if (autorun_cmd.length() > 0) {
+    Serial.print(F("[Autorun] "));
+    Serial.println(autorun_cmd);
+    cli_obj.runCommand(autorun_cmd);
+  }
 }
 
 

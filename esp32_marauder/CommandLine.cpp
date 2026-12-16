@@ -294,6 +294,7 @@ void CommandLine::runCommand(String input) {
       Serial.println(HELP_SD_MD5_CMD);
       Serial.println(HELP_SD_WRITE_CMD);
     #endif
+    Serial.println(HELP_AUTORUN_CMD);
     // GCOVR_EXCL_START -- hardware-only command help entry.
     Serial.println(HELP_PROTOCOL_INFO_CMD);
     #ifdef HAS_SD
@@ -1023,6 +1024,38 @@ void CommandLine::runCommand(String input) {
         Serial.println(setting_name + "\"");
         return;
       }
+    }
+  }
+
+  else if (cmd_args.get(0) == AUTORUN_CMD) {
+    int ss_sw = this->argSearch(&cmd_args, "-s"); // Set autorun command
+    int cl_sw = this->argSearch(&cmd_args, "-c"); // Clear autorun command
+
+    if (cl_sw != -1) {
+      settings_obj.saveSetting<bool>("AutorunCmd", String(""));
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"success\",\"value\":\"\"}"));
+    }
+    else if (ss_sw != -1 && this->checkValueExists(&cmd_args, ss_sw)) {
+      String autorun_value = "";
+      for (int i = ss_sw + 1; i < cmd_args.size(); i++) {
+        if (autorun_value.length() > 0) autorun_value += " ";
+        autorun_value += cmd_args.get(i);
+      }
+      if (settings_obj.saveSetting<bool>("AutorunCmd", autorun_value)) {
+        String escaped = autorun_value;
+        escaped.replace("\\", "\\\\");
+        escaped.replace("\"", "\\\"");
+        Serial.println("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"success\",\"value\":\"" + escaped + "\"}");
+      }
+      else
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"error\",\"code\":\"SAVE_FAILED\"}"));
+    }
+    else {
+      String current = settings_obj.loadSetting<String>("AutorunCmd");
+      String escaped = current;
+      escaped.replace("\\", "\\\\");
+      escaped.replace("\"", "\\\"");
+      Serial.println("@MARAUDER:{\"protocol\":1,\"command\":\"autorun\",\"status\":\"success\",\"value\":\"" + escaped + "\"}");
     }
   }
 
