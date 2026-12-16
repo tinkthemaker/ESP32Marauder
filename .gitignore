@@ -8,3 +8,5 @@ coverage.xml
 esp32_marauder/.vscode/settings.json
 __pycache__/
 *.pyc
+deps/*
+!deps/.gitkeep
