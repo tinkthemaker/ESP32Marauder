@@ -292,6 +292,7 @@ void CommandLine::runCommand(String input) {
       Serial.println(HELP_SD_MV_CMD);
       Serial.println(HELP_SD_STAT_CMD);
       Serial.println(HELP_SD_MD5_CMD);
+      Serial.println(HELP_SD_WRITE_CMD);
     #endif
     // GCOVR_EXCL_START -- hardware-only command help entry.
     Serial.println(HELP_PROTOCOL_INFO_CMD);
@@ -730,6 +731,97 @@ void CommandLine::runCommand(String input) {
       }
     #else
       Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"%s\",\"status\":\"error\",\"code\":\"SD_NOT_SUPPORTED\"}\n", cmd_args.get(0).c_str());
+    #endif
+  }
+  // Receive a file through the framed base64 protocol — symmetric twin of sdstream.
+  // Host sends: @MARAUDER:DATA:<base64> lines, then @MARAUDER:END:<crc32hex>.
+  else if (cmd_args.get(0) == SD_WRITE_CMD) {
+    #ifdef HAS_SD
+      if (wifi_scan_obj.scanning()) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"error\",\"code\":\"BUSY\"}"));
+        return;
+      }
+      if (!sd_obj.supported) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"error\",\"code\":\"SD_NOT_READY\"}"));
+        return;
+      }
+      if (cmd_args.size() < 2 || cmd_args.get(1).length() == 0) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"error\",\"code\":\"PATH_REQUIRED\"}"));
+        return;
+      }
+      String path = cmd_args.get(1);
+      if (!path.startsWith("/")) path = "/" + path;
+      File out = SD.open(path, FILE_WRITE);
+      if (!out) {
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"error\",\"code\":\"OPEN_FAILED\"}"));
+        return;
+      }
+
+      Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"begin\",\"path\":\"%s\"}\n", path.c_str());
+      Serial.flush();
+      #ifdef ARDUINO_USB_CDC_ON_BOOT
+        Serial.setRxBufferSize(8192);
+      #endif
+
+      size_t total = 0;
+      uint32_t crc = marauder::kSdStreamCrc32Initial;
+      String error_code = "";
+      String end_crc = "";
+      const unsigned long deadline_idle_ms = 15000;
+      unsigned long last_rx = millis();
+
+      while (end_crc.length() == 0 && error_code.length() == 0) {
+        if (!Serial.available()) {
+          if (millis() - last_rx > deadline_idle_ms) error_code = "TIMEOUT";
+          delay(1);
+          continue;
+        }
+        String line = Serial.readStringUntil('\n');
+        line.trim();
+        last_rx = millis();
+        if (line.length() == 0) continue;
+
+        if (line.startsWith("@MARAUDER:DATA:")) {
+          String b64 = line.substring(strlen("@MARAUDER:DATA:"));
+          size_t enc_len = b64.length();
+          uint8_t decoded[192 + 8];
+          size_t dec_len = 0;
+          int res = mbedtls_base64_decode(decoded, sizeof(decoded), &dec_len,
+                                          (const unsigned char*)b64.c_str(), enc_len);
+          if (res != 0 || dec_len > 192) { error_code = "BAD_DATA"; break; }
+          out.write(decoded, dec_len);
+          crc = marauder::sdStreamCrc32Update(crc, decoded, dec_len);
+          total += dec_len;
+        }
+        else if (line.startsWith("@MARAUDER:END:")) {
+          end_crc = line.substring(strlen("@MARAUDER:END:"));
+          end_crc.toLowerCase();
+        }
+      }
+      out.close();
+
+      if (error_code.length() > 0 || end_crc.length() == 0) {
+        SD.remove(path);
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"error\",\"code\":\"%s\",\"bytes\":%u}\n",
+                      error_code.length() ? error_code.c_str() : "ABORTED",
+                      static_cast<unsigned int>(total));
+        return;
+      }
+
+      crc = marauder::sdStreamCrc32Finish(crc);
+      char crc_hex[9];
+      snprintf(crc_hex, sizeof(crc_hex), "%08x", crc);
+      if (end_crc != String(crc_hex)) {
+        SD.remove(path);
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"error\",\"code\":\"CRC_MISMATCH\",\"bytes\":%u,\"crc32\":\"%s\"}\n",
+                      static_cast<unsigned int>(total), crc_hex);
+        return;
+      }
+
+      Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"success\",\"bytes\":%u,\"crc32\":\"%s\"}\n",
+                    static_cast<unsigned int>(total), crc_hex);
+    #else
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"sdwrite\",\"status\":\"error\",\"code\":\"SD_NOT_SUPPORTED\"}"));
     #endif
   }
   // GCOVR_EXCL_START -- requires mounted SPIFFS and SD filesystems.

@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 deps/*
 !deps/.gitkeep
+build/
