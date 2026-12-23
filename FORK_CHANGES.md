@@ -64,6 +64,16 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
   idempotency and built-in OUI vendor lookup.
 - `tools/marauder_mcp.py` — Zero-dependency MCP stdio server keeping a
   persistent serial link to the Cardputer and exposing 16 tools for AI agents.
+- `tools/bjorn_neural_bridge.py` — Pure-stdlib Pi Zero W synthesis daemon for
+  Bjorn (`http://172.20.2.1:8001`). Auto-selects direct USB-OTG (`/dev/ttyACM0`,
+  `termios` raw with `HUPCL` cleared) or reverse-SSH TCP bridge
+  (`tcp://127.0.0.1:7777`), drives adaptive UCB1 `probe`/`ble`/`watchdog` epochs
+  on the Cardputer, correlates RF/BLE observations with Bjorn's `netkb.csv` /
+  `livestatus.csv` in SQLite (`neural_synthesis.db`), writes atomic
+  `rf_status.json` for Bjorn's e-ink commentary hook (`comment.py`), and serves
+  a live Tactical Amber web dashboard.
+- `tools/marauder_tcp_bridge.py` + `tools/start_bjorn_link.ps1` — Zero-reset
+  Windows `COM3` ↔ TCP relay and reverse SSH tunnel launcher for desk mode.
 
 ## Verified on device (M5Stack Cardputer v1.0 on `COM3`)
 

@@ -102,3 +102,19 @@ Point any MCP-compatible client at `tools/marauder_mcp.py`:
 bash tools/build_cardputer_usb.sh   # arduino-cli -> build/esp32_marauder.ino.merged.bin
 bash tools/flash_cardputer.sh       # esptool -> COM3
 ```
+
+## Bjorn (Pi Zero W) × Cardputer Synthesis Bridge
+
+Bjorn runs `tools/bjorn_neural_bridge.py` as `neural-bridge.service` (pure
+Python 3.11 stdlib, no extra packages). It automatically detects direct USB-OTG
+(`/dev/ttyACM0`) for portable rigs or connects over `tcp://127.0.0.1:7777` for
+desk mode via a reverse SSH tunnel:
+
+```powershell
+# Reconnect desk link (COM3 -> reverse SSH tunnel to Bjorn)
+pwsh tools/start_bjorn_link.ps1
+```
+
+- **Synthesis Dashboard:** `http://172.20.2.1:8001` (live KPIs, controls, correlations, APs, BLE, Bjorn LAN hosts)
+- **API:** `GET /api/synthesis`, `POST /api/command` (`profile`, `stop`, `audio`, `brain_pause`, `brain_resume`, `cycle_now`, `raw`)
+- **Bjorn E-Ink Hook:** `comment.py` reads `/home/bjorn/Bjorn/data/rf_status.json` (with `comment.py.bak` preserved)
