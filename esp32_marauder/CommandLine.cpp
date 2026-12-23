@@ -310,6 +310,7 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_AUDIO_CMD);
     Serial.println(HELP_IR_CMD);
     Serial.println(HELP_HUD_CMD);
+    Serial.println(HELP_BJORN_CMD);
     #ifdef HAS_SD
       Serial.println(HELP_BACKUP_SPIFFS_CMD);
       Serial.println(HELP_BACKUP_STATUS_CMD);
@@ -928,7 +929,7 @@ void CommandLine::runCommand(String input) {
           "\"spiffs-restore\",\"sd-stream\",\"sd-write\",\"sd-mgmt\","
           "\"autorun\",\"ping\",\"status\",\"ls-json\",\"list-json\","
           "\"ndjson-stream\",\"ble-jsonl\",\"profiles\",\"missions\","
-          "\"watchlist\",\"audio\",\"ir\",\"agent-hud\",\"battery\",\"neopixel\"],"
+          "\"watchlist\",\"audio\",\"ir\",\"agent-hud\",\"bjorn-hud\",\"battery\",\"neopixel\"],"
           "\"backupPath\":\"/spiffs\"}\n",
           tx_field.c_str(), version_number.c_str()
         );
@@ -1348,6 +1349,32 @@ void CommandLine::runCommand(String input) {
     }
     Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"hud\",\"status\":\"success\",\"active\":%s}\n",
                   neural_obj.isHudActive() ? "true" : "false");
+  }
+  else if (cmd_args.get(0) == BJORN_CMD) {
+    String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
+    act.toLowerCase();
+    if (act == "sync" && cmd_args.size() >= 9) {
+      uint16_t lan_hosts = (uint16_t)cmd_args.get(2).toInt();
+      uint16_t alive_hosts = (uint16_t)cmd_args.get(3).toInt();
+      uint16_t open_ports = (uint16_t)cmd_args.get(4).toInt();
+      uint16_t alerts = (uint16_t)cmd_args.get(5).toInt();
+      uint32_t xp = (uint32_t)strtoul(cmd_args.get(6).c_str(), nullptr, 10);
+      uint16_t epoch = (uint16_t)cmd_args.get(7).toInt();
+      String mode = cmd_args.get(8);
+      String note = "";
+      for (int i = 9; i < cmd_args.size(); ++i) {
+        if (note.length()) note += " ";
+        note += cmd_args.get(i);
+      }
+      neural_obj.updateBjornTelemetry(lan_hosts, alive_hosts, open_ports, alerts,
+                                      xp, epoch, mode.c_str(), note.c_str());
+    } else if (act == "off") {
+      neural_obj.clearBjornLink();
+    } else if (act != "status") {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"bjorn\",\"status\":\"error\",\"code\":\"ARGS_REQUIRED\"}"));
+      return;
+    }
+    Serial.println(neural_obj.bjornStatusJson());
   }
 
   else if (cmd_args.get(0) == REBOOT_CMD)

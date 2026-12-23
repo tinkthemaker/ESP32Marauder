@@ -965,6 +965,47 @@ void NeuralCore::handleHudKeys(uint32_t now) {
   #endif
 }
 
+void NeuralCore::updateBjornTelemetry(uint16_t lan_hosts, uint16_t alive_hosts,
+                                      uint16_t open_ports, uint16_t alerts,
+                                      uint32_t xp, uint16_t epoch,
+                                      const char* mode, const char* note) {
+  bjorn_lan_hosts = lan_hosts;
+  bjorn_alive_hosts = alive_hosts;
+  bjorn_open_ports = open_ports;
+  bjorn_alerts = alerts;
+  bjorn_xp = xp;
+  bjorn_epoch = epoch;
+  strlcpy(bjorn_mode, (mode && mode[0]) ? mode : "idle", sizeof(bjorn_mode));
+  if (note && note[0]) strlcpy(bjorn_note, note, sizeof(bjorn_note));
+  else strlcpy(bjorn_note, "SYNTHESIS ACTIVE", sizeof(bjorn_note));
+  bjorn_last_seen_ms = millis();
+  if (bjorn_last_seen_ms == 0) bjorn_last_seen_ms = 1;
+  if (hud_active && !backlight_blanked) renderHud(false);
+}
+
+void NeuralCore::clearBjornLink() {
+  bjorn_last_seen_ms = 0;
+  if (hud_active && !backlight_blanked) renderHud(false);
+}
+
+bool NeuralCore::isBjornConnected() const {
+  return bjorn_last_seen_ms > 0 && (millis() - bjorn_last_seen_ms) < 60000UL;
+}
+
+String NeuralCore::bjornStatusJson() const {
+  String out = "@MARAUDER:{\"protocol\":1,\"command\":\"bjorn\",\"status\":\"success\",";
+  out += "\"connected\":" + String(isBjornConnected() ? "true" : "false") + ",";
+  out += "\"lan_hosts\":" + String(bjorn_lan_hosts) + ",";
+  out += "\"alive_hosts\":" + String(bjorn_alive_hosts) + ",";
+  out += "\"open_ports\":" + String(bjorn_open_ports) + ",";
+  out += "\"alerts\":" + String(bjorn_alerts) + ",";
+  out += "\"xp\":" + String((unsigned long)bjorn_xp) + ",";
+  out += "\"epoch\":" + String(bjorn_epoch) + ",";
+  out += "\"mode\":\"" + escapeJson(bjorn_mode) + "\",";
+  out += "\"note\":\"" + escapeJson(bjorn_note) + "\"}";
+  return out;
+}
+
 void NeuralCore::renderHud(bool force) {
   #if defined(HAS_SCREEN) && defined(MARAUDER_CARDPUTER)
     if (!hud_active || backlight_blanked) return;
@@ -973,6 +1014,186 @@ void NeuralCore::renderHud(bool force) {
     tft.setFreeFont(NULL);
     tft.setTextWrap(false);
     tft.setTextSize(1);
+
+    const bool want_bjorn = isBjornConnected();
+    if (want_bjorn != hud_showing_bjorn) {
+      hud_showing_bjorn = want_bjorn;
+      hud_needs_full_redraw = true;
+    }
+
+    if (hud_showing_bjorn) {
+      if (force || hud_needs_full_redraw) {
+        tft.fillScreen(NM_BG);
+        tft.fillRect(0, 0, SCREEN_WIDTH, 16, NM_DARK);
+        tft.setTextColor(NM_GOLD, NM_DARK);
+        tft.setCursor(4, 4);
+        tft.print("BJORN x NEURAL");
+        tft.setTextColor(NM_GREEN, NM_DARK);
+        tft.setCursor(136, 4);
+        tft.print("LINK");
+
+        tft.drawFastHLine(0, 16, SCREEN_WIDTH, NM_DIM);
+        tft.drawFastHLine(0, 35, SCREEN_WIDTH, NM_DIM);
+        tft.drawFastVLine(120, 36, 50, NM_DIM);
+        tft.drawFastHLine(0, 86, SCREEN_WIDTH, NM_DIM);
+        tft.drawFastHLine(0, 102, SCREEN_WIDTH, NM_DIM);
+        tft.drawFastHLine(0, 120, SCREEN_WIDTH, NM_DIM);
+
+        tft.setTextColor(NM_GOLD, NM_BG);
+        tft.setCursor(4, 39);
+        tft.print("BJORN LAN");
+        tft.setCursor(126, 39);
+        tft.print("CARDPUTER RF");
+
+        tft.setTextColor(NM_DIM, NM_BG);
+        tft.setCursor(2, 124);
+        tft.print("[1]PRB [2]BLE [3]WDG [X]STP [H]MENU");
+
+        hud_cache.reset();
+        hud_needs_full_redraw = false;
+      }
+
+      // Battery (top-right)
+      int bat = -1;
+      #ifdef HAS_BATTERY
+        bat = battery_obj.battery_level;
+      #endif
+      if (bat != hud_cache.bat) {
+        hud_cache.bat = bat;
+        tft.setTextColor(bat >= 0 && bat <= 25 ? NM_RED : NM_AMBER, NM_DARK);
+        tft.setCursor(172, 4);
+        if (bat >= 0) tft.printf("BAT:%3d%%", bat);
+        else tft.print("BAT: -- ");
+      }
+
+      // Pi Brain row
+      if (strcmp(bjorn_mode, hud_cache.bjorn_mode) != 0 ||
+          bjorn_epoch != hud_cache.bjorn_epoch ||
+          bjorn_xp != hud_cache.bjorn_xp) {
+        strlcpy(hud_cache.bjorn_mode, bjorn_mode, sizeof(hud_cache.bjorn_mode));
+        hud_cache.bjorn_epoch = bjorn_epoch;
+        hud_cache.bjorn_xp = bjorn_xp;
+        char mode_up[12];
+        strlcpy(mode_up, bjorn_mode, sizeof(mode_up));
+        for (size_t i = 0; mode_up[i]; ++i) mode_up[i] = (char)toupper(mode_up[i]);
+        tft.setTextColor(NM_GOLD, NM_BG);
+        tft.setCursor(4, 22);
+        tft.printf("PI:%-8s E%-3u XP:%-5lu ", mode_up, (unsigned)bjorn_epoch, (unsigned long)bjorn_xp);
+      }
+
+      uint8_t ch = wifi_scan_obj.set_channel;
+      if (ch != hud_cache.ch) {
+        hud_cache.ch = ch;
+        tft.setTextColor(NM_DIM, NM_BG);
+        tft.setCursor(196, 22);
+        tft.printf("CH:%02u", (unsigned)ch);
+      }
+
+      // Left panel: Bjorn LAN
+      if (bjorn_lan_hosts != hud_cache.bjorn_lan || bjorn_alive_hosts != hud_cache.bjorn_alive) {
+        hud_cache.bjorn_lan = bjorn_lan_hosts;
+        hud_cache.bjorn_alive = bjorn_alive_hosts;
+        tft.setTextColor(NM_AMBER, NM_BG);
+        tft.setCursor(4, 51);
+        tft.printf("HOSTS:%-3u(%u)  ", (unsigned)bjorn_lan_hosts, (unsigned)bjorn_alive_hosts);
+      }
+      if (bjorn_open_ports != hud_cache.bjorn_ports) {
+        hud_cache.bjorn_ports = bjorn_open_ports;
+        tft.setTextColor(NM_AMBER, NM_BG);
+        tft.setCursor(4, 63);
+        tft.printf("PORTS:%-5u  ", (unsigned)bjorn_open_ports);
+      }
+      if (bjorn_alerts != hud_cache.bjorn_alerts) {
+        hud_cache.bjorn_alerts = bjorn_alerts;
+        tft.setTextColor(bjorn_alerts > 0 ? NM_RED : NM_DIM, NM_BG);
+        tft.setCursor(4, 75);
+        tft.printf("ALRT :%-5u  ", (unsigned)bjorn_alerts);
+      }
+
+      // Right panel: Cardputer RF
+      int ap_n = access_points ? access_points->size() : 0;
+      int ble_n = ble_devices ? ble_devices->size() : 0;
+      int prb_n = probe_req_ssids ? probe_req_ssids->size() : 0;
+      if (ap_n != hud_cache.ap) {
+        hud_cache.ap = ap_n;
+        tft.setTextColor(NM_AMBER, NM_BG);
+        tft.setCursor(126, 51);
+        tft.printf("APs  :%-5d  ", ap_n);
+      }
+      if (ble_n != hud_cache.ble) {
+        hud_cache.ble = ble_n;
+        tft.setTextColor(NM_AMBER, NM_BG);
+        tft.setCursor(126, 63);
+        tft.printf("BLE  :%-5d  ", ble_n);
+      }
+      if (prb_n != hud_cache.probe) {
+        hud_cache.probe = prb_n;
+        tft.setTextColor(NM_AMBER, NM_BG);
+        tft.setCursor(126, 75);
+        tft.printf("PRB  :%-5d  ", prb_n);
+      }
+
+      // Hardware strip
+      #ifdef HAS_SD
+        if (sd_obj.supported != hud_cache.sd_ok || sd_free_mb != hud_cache.sd_mb) {
+          hud_cache.sd_ok = sd_obj.supported;
+          hud_cache.sd_mb = sd_free_mb;
+          tft.setCursor(4, 91);
+          if (sd_obj.supported) {
+            tft.setTextColor(sd_free_mb < 16 ? NM_RED : NM_AMBER, NM_BG);
+            tft.printf("SD:%-5luM", (unsigned long)sd_free_mb);
+          } else {
+            tft.setTextColor(NM_RED, NM_BG);
+            tft.print("SD:NO    ");
+          }
+        }
+      #endif
+      int8_t cur_muted = isAudioMuted() ? 1 : 0;
+      if (cur_muted != hud_cache.muted) {
+        hud_cache.muted = cur_muted;
+        tft.setCursor(68, 91);
+        tft.setTextColor(cur_muted ? NM_DIM : NM_AMBER, NM_BG);
+        tft.print(cur_muted ? "AUD:MUTE" : "AUD:ON  ");
+      }
+      int8_t cur_led = settings_obj.loadSetting<bool>("EnableLED") ? 1 : 0;
+      if (cur_led != hud_cache.led_on) {
+        hud_cache.led_on = cur_led;
+        tft.setCursor(128, 91);
+        tft.setTextColor(cur_led ? NM_AMBER : NM_DIM, NM_BG);
+        tft.print(cur_led ? "LED:ON " : "LED:OFF");
+      }
+      int8_t rf_run = wifi_scan_obj.scanning() ? 1 : 0;
+      if (rf_run != hud_cache.rf_running) {
+        hud_cache.rf_running = rf_run;
+        tft.setCursor(184, 91);
+        tft.setTextColor(rf_run ? NM_GREEN : NM_DIM, NM_BG);
+        tft.print(rf_run ? "RF:RUN" : "RF:IDL");
+      }
+
+      // Note / alert banner
+      bool local_alert = last_alert_ms > 0 && (millis() - last_alert_ms < 10000);
+      bool show_alert = local_alert || bjorn_alerts > 0;
+      int8_t alert_flag = show_alert ? 1 : 0;
+      char banner_buf[44];
+      if (local_alert) {
+        snprintf(banner_buf, sizeof(banner_buf), "! %-36s", last_alert_text);
+      } else if (bjorn_alerts > 0) {
+        snprintf(banner_buf, sizeof(banner_buf), "! %-36s", bjorn_note);
+      } else {
+        snprintf(banner_buf, sizeof(banner_buf), "PI: %-34s", bjorn_note);
+      }
+      if (alert_flag != hud_cache.alert_active || strcmp(banner_buf, hud_cache.banner_text) != 0) {
+        hud_cache.alert_active = alert_flag;
+        strlcpy(hud_cache.banner_text, banner_buf, sizeof(hud_cache.banner_text));
+        uint16_t bg = show_alert ? NM_RED : NM_BG;
+        uint16_t fg = show_alert ? TFT_WHITE : NM_AMBER;
+        tft.fillRect(0, 103, SCREEN_WIDTH, 16, bg);
+        tft.setTextColor(fg, bg);
+        tft.setCursor(4, 107);
+        tft.print(banner_buf);
+      }
+      return;
+    }
 
     if (force || hud_needs_full_redraw) {
       tft.fillScreen(NM_BG);
@@ -1186,6 +1407,7 @@ String NeuralCore::statusJson() {
   out += "\"mission\":" + missionStatusJson() + ",";
   out += "\"stream_json\":" + String(stream_json ? "true" : "false") + ",";
   out += "\"hud_active\":" + String(hud_active ? "true" : "false") + ",";
+  out += "\"bjorn_connected\":" + String(isBjornConnected() ? "true" : "false") + ",";
   out += "\"audio_muted\":" + String(isAudioMuted() ? "true" : "false") + ",";
   out += "\"led_enabled\":" + String(settings_obj.loadSetting<bool>("EnableLED") ? "true" : "false") + ",";
   out += "\"watchlist_count\":" + String(watchCount()) + ",";

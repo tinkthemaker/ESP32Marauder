@@ -765,7 +765,40 @@ class SynthesisBrain:
         self.last_cycle_ts = 0
         self._arm_pulls = {m: 0 for m in self.MODES}
         self._arm_rewards = {m: 0.0 for m in self.MODES}
+        self._last_hud_push_ts = 0.0
         self._thread: threading.Thread | None = None
+
+    def push_bjorn_hud(self) -> bool:
+        """Push live Bjorn LAN/Brain synthesis telemetry to the Cardputer Bjorn HUD."""
+        if not self.link.connected:
+            return False
+        totals = self.store.get_totals()
+        alive = int(self.last_livestatus.get("alive_hosts", 0) or 0)
+        ports = int(self.last_livestatus.get("total_open_ports", 0) or 0)
+        alerts = int(totals.get("alerts", 0) or 0)
+        note = "SYNTHESIS ACTIVE"
+        try:
+            corrs = self.store.snapshot().get("correlations", [])
+            high = [c["summary"] for c in corrs if c.get("severity") == "high"]
+            if high:
+                note = high[0]
+        except Exception:
+            pass
+        safe_note = re.sub(r"[^A-Za-z0-9:._/() -]", "", str(note)).strip()
+        if not safe_note:
+            safe_note = "SYNTHESIS ACTIVE"
+        safe_note = safe_note[:32]
+        safe_mode = re.sub(r"[^A-Za-z0-9_-]", "", str(self.last_mode or "idle"))[:12] or "idle"
+        cmd = (
+            f"bjorn sync {totals['lan_hosts']} {alive} {ports} {alerts} "
+            f"{totals['xp']} {totals['epochs']} {safe_mode} {safe_note}"
+        )
+        try:
+            self.link.run_json_cmd(cmd, expected_command="bjorn", timeout=4.0)
+            self._last_hud_push_ts = time.time()
+            return True
+        except Exception:
+            return False
 
     def on_device_event(self, frame: dict[str, Any]) -> None:
         kind = str(frame.get("event", ""))
@@ -882,6 +915,7 @@ class SynthesisBrain:
             self.last_error = ""
             self.last_cycle_ts = int(time.time())
             self._write_rf_status()
+            self.push_bjorn_hud()
             return {"ok": True, "mode": mode, "delta": delta, "reward": reward, "xp": xp}
         except Exception as exc:
             self.last_error = str(exc)
@@ -927,6 +961,11 @@ class SynthesisBrain:
         if act == "audio":
             res = self.link.run_json_cmd(f"audio {value or 'beep'}", expected_command="audio", timeout=4.0)
             return {"ok": True, "result": res}
+        if act == "eink_refresh":
+            flag_path = self.bjorn_data_dir / "eink_refresh.flag"
+            flag_path.parent.mkdir(parents=True, exist_ok=True)
+            flag_path.write_text(str(int(time.time())), encoding="utf-8")
+            return {"ok": True, "queued": "eink_refresh"}
         if act == "raw":
             out = self.link.command(value, wait=2.0)
             return {"ok": True, "output": out}
@@ -973,6 +1012,7 @@ class SynthesisBrain:
                     self.last_status = self.link.status()
                     self.last_error = ""
                     self._write_rf_status()
+                    self.push_bjorn_hud()
                 except Exception as exc:
                     self.last_error = str(exc)
                     self.link.close()
@@ -981,12 +1021,16 @@ class SynthesisBrain:
                     continue
 
             if self.paused:
+                if time.time() - self._last_hud_push_ts >= 25.0:
+                    self.push_bjorn_hud()
                 self.wake_event.wait(timeout=3.0)
                 self.wake_event.clear()
                 continue
 
             self.run_cycle()
             self.wake_event.wait(timeout=self.rest_s)
+            if time.time() - self._last_hud_push_ts >= 25.0:
+                self.push_bjorn_hud()
             self.wake_event.clear()
 
 
@@ -1048,6 +1092,7 @@ DASHBOARD_HTML = """<!doctype html>
   <button onclick="send('profile','watchdog')">Deauth Watchdog</button>
   <button class="stop" onclick="send('stop','')">Stop Scan</button>
   <button onclick="send('audio','beep')">Cardputer Beep</button>
+  <button onclick="send('eink_refresh','')">Clean E-Ink</button>
   <button onclick="send('brain_pause','')">Pause Brain</button>
   <button onclick="send('brain_resume','')">Resume Brain</button>
   <span id="msg"></span>

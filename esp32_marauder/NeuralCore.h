@@ -122,6 +122,14 @@ class NeuralCore {
   String watchlistJson() const;
   int watchCount() const;
 
+  // Bjorn Pi synthesis link telemetry
+  void updateBjornTelemetry(uint16_t lan_hosts, uint16_t alive_hosts, uint16_t open_ports,
+                            uint16_t alerts, uint32_t xp, uint16_t epoch,
+                            const char* mode, const char* note);
+  void clearBjornLink();
+  bool isBjornConnected() const;
+  String bjornStatusJson() const;
+
   // Status / Telemetry / Notifications
   void notifySyncActivity();
   void notifyManualLedOverride(bool manual) { manual_led_override = manual; }
@@ -194,9 +202,21 @@ class NeuralCore {
 
   bool hud_active = false;
   bool hud_needs_full_redraw = true;
+  bool hud_showing_bjorn = false;
   bool backlight_blanked = false;
   uint32_t last_hud_ms = 0;
   uint32_t last_key_ms = 0;
+
+  // Bjorn Pi link state
+  uint16_t bjorn_lan_hosts = 0;
+  uint16_t bjorn_alive_hosts = 0;
+  uint16_t bjorn_open_ports = 0;
+  uint16_t bjorn_alerts = 0;
+  uint32_t bjorn_xp = 0;
+  uint16_t bjorn_epoch = 0;
+  char bjorn_mode[16] = "idle";
+  char bjorn_note[40] = "SYNTHESIS ACTIVE";
+  uint32_t bjorn_last_seen_ms = 0;
 
   struct HudCache {
     int bat = -999;
@@ -215,6 +235,15 @@ class NeuralCore {
     int8_t led_on = -1;
     int8_t alert_active = -1;
     char banner_text[44] = {};
+    int8_t rf_running = -1;
+    uint16_t bjorn_lan = 0xFFFF;
+    uint16_t bjorn_alive = 0xFFFF;
+    uint16_t bjorn_ports = 0xFFFF;
+    uint16_t bjorn_alerts = 0xFFFF;
+    uint32_t bjorn_xp = 0xFFFFFFFFUL;
+    uint16_t bjorn_epoch = 0xFFFF;
+    char bjorn_mode[16] = {};
+    char bjorn_note[40] = {};
     void reset() {
       bat = -999;
       mode_line[0] = '\0';
@@ -228,6 +257,12 @@ class NeuralCore {
       led_on = -1;
       alert_active = -1;
       banner_text[0] = '\0';
+      rf_running = -1;
+      bjorn_lan = bjorn_alive = bjorn_ports = bjorn_alerts = 0xFFFF;
+      bjorn_xp = 0xFFFFFFFFUL;
+      bjorn_epoch = 0xFFFF;
+      bjorn_mode[0] = '\0';
+      bjorn_note[0] = '\0';
     }
   } hud_cache;
 

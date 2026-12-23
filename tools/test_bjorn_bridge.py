@@ -94,29 +94,35 @@ class BjornBridgeTests(unittest.TestCase):
                 rest_s=0.05,
             )
 
-            res = brain.run_cycle(forced_mode="probe")
-            self.assertTrue(res["ok"])
-            self.assertEqual(res["delta"]["aps_new"], 2)
-            self.assertEqual(res["delta"]["probes_new"], 1)
-            self.assertEqual(res["delta"]["ble_new"], 1)
-            self.assertEqual(res["delta"]["alerts_new"], 1)
+            try:
+                res = brain.run_cycle(forced_mode="probe")
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["delta"]["aps_new"], 2)
+                self.assertEqual(res["delta"]["probes_new"], 1)
+                self.assertEqual(res["delta"]["ble_new"], 1)
+                self.assertEqual(res["delta"]["alerts_new"], 1)
 
-            rf_status = json.loads((data_dir / "rf_status.json").read_text(encoding="utf-8"))
-            self.assertTrue(rf_status["connected"])
-            self.assertEqual(rf_status["battery_pct"], 95)
-            self.assertIn("RF:2AP 1BLE 1PRB", rf_status["eink_line"])
-            self.assertLessEqual(len(rf_status["eink_line"]), 64)
+                rf_status = json.loads((data_dir / "rf_status.json").read_text(encoding="utf-8"))
+                self.assertTrue(rf_status["connected"])
+                self.assertEqual(rf_status["battery_pct"], 95)
+                self.assertIn("RF:2AP 1BLE 1PRB", rf_status["eink_line"])
+                self.assertLessEqual(len(rf_status["eink_line"]), 64)
 
-            snap = brain.full_synthesis()
-            corr_kinds = {c["kind"] for c in snap["correlations"]}
-            self.assertIn("MAC_MATCH", corr_kinds)
-            self.assertIn("VENDOR_OVERLAP", corr_kinds)
-            self.assertIn("RF_ALERT", corr_kinds)
-            self.assertEqual(snap["counts"]["lan_hosts"], 3)
-            self.assertEqual(snap["counts"]["aps"], 2)
-            self.assertEqual(snap["counts"]["alerts"], 1)
+                snap = brain.full_synthesis()
+                corr_kinds = {c["kind"] for c in snap["correlations"]}
+                self.assertIn("MAC_MATCH", corr_kinds)
+                self.assertIn("VENDOR_OVERLAP", corr_kinds)
+                self.assertIn("RF_ALERT", corr_kinds)
+                self.assertEqual(snap["counts"]["lan_hosts"], 3)
+                self.assertEqual(snap["counts"]["aps"], 2)
+                self.assertEqual(snap["counts"]["alerts"], 1)
+                self.assertTrue(any(c.startswith("bjorn sync 3 3 12 1 ") for c in fake.cmds))
 
-            store.close()
+                refresh_res = brain.handle_command("eink_refresh", "")
+                self.assertTrue(refresh_res["ok"])
+                self.assertTrue((data_dir / "eink_refresh.flag").exists())
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":
