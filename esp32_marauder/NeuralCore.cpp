@@ -312,21 +312,39 @@ void NeuralCore::checkWatchlist(const char* mac_str, const char* text_str, uint3
   }
 }
 
+#ifdef HAS_SD
+// One directory pass. Probing ble_0, ble_1, ... with SD.exists() rescans the
+// directory for every candidate and took 13.7 s with ~250 logs.
+static int nextBleLogIndex() {
+  int next = 0;
+  File dir = SD.open("/ble");
+  if (!dir) return next;
+  for (String path = dir.getNextFileName(); path.length(); path = dir.getNextFileName()) {
+    int idx = -1;
+    if (sscanf(path.c_str(), "/ble/ble_%d.jsonl", &idx) == 1 && idx >= next) next = idx + 1;
+  }
+  dir.close();
+  return next;
+}
+#endif
+
 bool NeuralCore::startBleLog() {
   #ifdef HAS_SD
     if (ble_log_active) return true;
     if (!sd_obj.supported) return false;
     if (!SD.exists("/ble")) SD.mkdir("/ble");
 
-    int idx = 0;
+    // Remember the next index; rescan only on first use or if the card changed.
+    static int next_idx = -1;
     char candidate[32];
-    while (idx < 9999) {
-      snprintf(candidate, sizeof(candidate), "/ble/ble_%d.jsonl", idx);
-      if (!SD.exists(candidate)) break;
-      idx++;
+    if (next_idx >= 0) snprintf(candidate, sizeof(candidate), "/ble/ble_%d.jsonl", next_idx);
+    if (next_idx < 0 || SD.exists(candidate)) {
+      next_idx = nextBleLogIndex();
+      snprintf(candidate, sizeof(candidate), "/ble/ble_%d.jsonl", next_idx);
     }
     nm_ble_file = SD.open(candidate, FILE_WRITE);
     if (!nm_ble_file) return false;
+    next_idx++;
 
     strlcpy(ble_log_path, candidate, sizeof(ble_log_path));
     ble_log_active = true;

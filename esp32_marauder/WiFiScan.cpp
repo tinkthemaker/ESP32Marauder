@@ -3191,25 +3191,41 @@ bool WiFiScan::shutdownWiFi() {
 
 bool WiFiScan::shutdownBLE() {
   #ifdef HAS_BT
-    this->bt_cb_busy = false;
-    this->bt_pending_clear = false;
     if (this->ble_initialized) {
+      this->bt_pending_clear = true; // Callbacks return early while shutting down
       if (pAdvertising) pAdvertising->stop();
-      if (pBLEScan) pBLEScan->stop();
+      if (pBLEScan) {
+        // With setMaxResults(0), stop() frees the results on this task while the
+        // NimBLE host task may still be using one. Keep them until it has exited.
+        pBLEScan->setMaxResults(0xFF);
+        pBLEScan->stop();
+      }
 
-      if (pBLEScan) pBLEScan->clearResults();
-
+      // stop() also queues a host timer event, and deinit() wipes that timer even
+      // if its event is still pending, so let the host task go idle first. The
+      // wait is bounded because an early return can leave bt_cb_busy stale.
+      const uint32_t callback_wait_started = millis();
+      while (this->bt_cb_busy && millis() - callback_wait_started < 500)
+        delay(1);
       delay(100);
 
-
       NimBLEDevice::deinit();
+
+      if (pBLEScan) {
+        pBLEScan->clearResults();
+        pBLEScan->setMaxResults(0);
+      }
 
       this->_analyzer_value = 0;
       this->bt_frames = 0;
     
       this->ble_initialized = false;
+      this->bt_cb_busy = false;
+      this->bt_pending_clear = false;
     }
     else {
+      this->bt_cb_busy = false;
+      this->bt_pending_clear = false;
       return false;
     }
 
