@@ -38,8 +38,11 @@ fires, asynchronous event lines are emitted with `"event"` in place of `"command
 | `ls [path] [--json]` | List SD directory (framed JSON array with `--json`) |
 | `list -a\|-c\|-b\|-p\|-t\|-f [--json]` | Return RAM target tables as framed JSON with `--json` |
 | `stream <on\|off\|status>` | Toggle live `@MARAUDER:{"event":...}` NDJSON stream |
+| `alerts` | Alert history since power-on, one entry per device with counts and times |
+| `clock [<unix-seconds>]` | Get or set the wall clock used in captures |
+| `say <text>` | Show a message on the HUD for a minute |
 | `blelog <start\|stop\|status>` | Structured BLE inventory JSONL logger (`/ble/ble_N.jsonl`) |
-| `profile <list\|run <name>>` | Run `probe`, `ble`, `watchdog`, `wardrive`, or `stealth` |
+| `profile <list\|run <name>>` | Run `probe`, `ble`, `watchdog`, `wardrive`, `stealth`, or `patrol` (loops probe, BLE and watchdog) |
 | `mission <start <spec> [--loop]\|stop\|status>` | Timed step rotation (e.g. `probe:120,ble:60`) with SD low-space guard |
 | `watchlist <list\|add <mac\|ssid> <val>\|rm <idx>\|clear>` | Persisted SPIFFS target alert rules |
 | `audio <beep\|alert\|siren\|chime\|mute\|unmute\|status>` | NS4168 I2S speaker control (`StealthAudio`) |
@@ -52,6 +55,8 @@ fires, asynchronous event lines are emitted with `"event"` in place of `"command
 - `2` BLE Inventory & Tracker Watch (`profile run ble`)
 - `3` Deauth Watchdog (`profile run watchdog`)
 - `4` Wardrive (`profile run wardrive`)
+- `5` Patrol: loops probe 60 s, BLE 45 s, watchdog 30 s (`profile run patrol`)
+- `A` Start patrol at power-on, on / off (sets `autorun`)
 - `X` or `Enter` Stop active scan / mission
 - `M` Mute / unmute speaker (`StealthAudio`)
 - `B` Blank / wake TFT backlight
@@ -76,31 +81,47 @@ python tools/marauder_ingest.py --db captures/neural_marauder.db summary
 python tools/marauder_ingest.py --db captures/neural_marauder.db search Apple
 ```
 
-### MCP Server Configuration
+### AI agents (MCP server)
 
-Point any MCP-compatible client at `tools/marauder_mcp.py`:
+`.mcp.json` registers `tools/marauder_mcp.py` for any MCP client opened in this
+folder, such as Claude Code. The Cardputer's port is found automatically, opened
+on first use, and released after 20 idle seconds so other tools can use it.
+
+For another client, use an absolute path:
 
 ```json
 {
   "mcpServers": {
     "neural-marauder": {
       "command": "uv",
-      "args": [
-        "run", "--with", "pyserial",
-        "E:/Projects/ESP32Marauder-Cardputer/tools/marauder_mcp.py",
-        "--port", "COM3",
-        "--db", "E:/Projects/ESP32Marauder-Cardputer/captures/neural_marauder.db"
-      ]
+      "args": ["run", "--with", "pyserial", "/path/to/ESP32Marauder/tools/marauder_mcp.py"]
     }
   }
 }
 ```
 
+| To | Use |
+|---|---|
+| Look around now | `marauder_scan` (`wifi`, `ble`, `deauth`, `airtag`, `flipper`): results in one call |
+| Watch unattended | `marauder_run_profile` with `patrol`, then `marauder_alerts` |
+| Search past captures | `marauder_stop`, `marauder_sync` until `remaining` is 0, `marauder_query_db` |
+| Tell the person something | `marauder_say` |
+
+- **Attacks are off by default.** Network and device names are chosen by strangers,
+  so they can carry text aimed at an agent. `marauder_raw_cmd` and
+  `marauder_autorun` accept only passive commands unless the server is started
+  with `--allow-attacks`.
+- **Times are real only once the clock is set.** The MCP server and `maractl.py`
+  set it when they connect; the Cardputer loses it at power-off. Captures made
+  before then show no time.
+- `--port` (or `MARACTL_PORT`) picks a port if several boards are connected.
+
 ## Build / Flash
 
 ```bash
 bash tools/build_cardputer_usb.sh   # arduino-cli -> build/esp32_marauder.ino.merged.bin
-bash tools/flash_cardputer.sh       # esptool -> COM3
+bash tools/flash_cardputer.sh       # app only -> COM3, keeps saved settings
+bash tools/flash_cardputer.sh --full  # whole image: new boards; ERASES settings
 ```
 
 ## Bjorn (Pi Zero W) × Cardputer Synthesis Bridge

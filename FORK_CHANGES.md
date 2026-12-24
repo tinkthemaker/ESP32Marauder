@@ -63,7 +63,7 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
   JSONL, and Recon (`RCN1`/`PRB1`/`REL1`) ingest into SQLite with SHA-256
   idempotency and built-in OUI vendor lookup.
 - `tools/marauder_mcp.py` — Zero-dependency MCP stdio server keeping a
-  persistent serial link to the Cardputer and exposing 16 tools for AI agents.
+  shared serial link to the Cardputer and exposing 18 tools for AI agents.
 - `tools/bjorn_neural_bridge.py` — Pure-stdlib Pi Zero W synthesis daemon for
   Bjorn (`http://172.20.2.1:8001`). Auto-selects direct USB-OTG (`/dev/ttyACM0`,
   `termios` raw with `HUPCL` cleared) or reverse-SSH TCP bridge
