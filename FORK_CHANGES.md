@@ -78,7 +78,7 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
 ## Verified on device (M5Stack Cardputer v1.0 on `COM3`)
 
 - Compiled cleanly (`esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs,FlashSize=8M,PSRAM=disabled`,
-  `1,783,183` bytes / 90% program storage, `84,652` bytes / 25% dynamic RAM).
+  `1,793,659` bytes / 91% program storage, `86,804` bytes / 26% dynamic RAM).
 - Flashed via `tools/flash_cardputer.sh` and verified live:
   - Zero-reset `ping` (`~880 ms` round-trip without rebooting; continuous `uptime_ms`).
   - `status` reporting `NEURAL MARAUDER`, `v1.21.2-NM1`, `battery_pct: 100`,
@@ -86,4 +86,4 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
   - `protocolinfo`, `ls / --json`, `watchlist` CRUD, `audio beep`, `hud on`.
   - `profile run ble` (5 s capture -> 15 live BLE devices + `/ble/ble_0.jsonl`
     written on SD) -> `maractl.py sync --ingest` -> `marauder_ingest.py summary`.
-- All 35 Python unit tests (`test_neural_marauder.py` + upstream suites) passing.
+- All 131 Python host tests (`tools/test_*.py`) passing; these run without the device.
