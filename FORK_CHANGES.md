@@ -79,7 +79,8 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
 
 - Compiled cleanly (`esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs,FlashSize=8M,PSRAM=disabled`,
   `1,793,659` bytes / 91% program storage, `86,804` bytes / 26% dynamic RAM).
-- Flashed via `tools/flash_cardputer.sh` and verified live:
+- An earlier, smaller build (`1,783,183` bytes) was flashed via
+  `tools/flash_cardputer.sh` and verified live:
   - Zero-reset `ping` (`~880 ms` round-trip without rebooting; continuous `uptime_ms`).
   - `status` reporting `NEURAL MARAUDER`, `v1.21.2-NM1`, `battery_pct: 100`,
     `sd_ready: true`, `hud_active: true`.
