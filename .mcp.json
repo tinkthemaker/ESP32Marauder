@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "neural-marauder": {
+      "command": "uv",
+      "args": ["run", "--with", "pyserial", "tools/marauder_mcp.py"]
+    }
+  }
+}
