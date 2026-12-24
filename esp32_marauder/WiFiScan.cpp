@@ -3189,6 +3189,30 @@ bool WiFiScan::shutdownWiFi() {
   }
 }
 
+// Stop scanning and free the results without pulling them out from under a
+// callback that is still running on the NimBLE host task.
+void WiFiScan::stopBleScan() {
+  #ifdef HAS_BT
+    if (!pBLEScan) return;
+    this->bt_pending_clear = true; // Callbacks return early until we are done
+    // With setMaxResults(0), stop() itself frees the results. Keep them for now.
+    pBLEScan->setMaxResults(0xFF);
+    pBLEScan->stop();
+
+    delay(5); // A callback already past the pending check marks itself busy
+    // Bounded: an early return in a callback can leave bt_cb_busy stale.
+    const uint32_t callback_wait_started = millis();
+    while (this->bt_cb_busy && millis() - callback_wait_started < 500)
+      delay(1);
+    delay(5); // NimBLE still touches the device briefly after the callback
+
+    pBLEScan->clearResults();
+    pBLEScan->setMaxResults(0);
+    this->bt_cb_busy = false;
+    this->bt_pending_clear = false;
+  #endif
+}
+
 bool WiFiScan::shutdownBLE() {
   #ifdef HAS_BT
     if (this->ble_initialized) {
@@ -3461,13 +3485,14 @@ bool WiFiScan::mac_cmp(uint8_t addr1[6], uint8_t addr2[6]) {
 #ifdef HAS_BT
   void WiFiScan::copyNimbleMac(const BLEAddress &addr, unsigned char out[6]) {
       #ifndef HAS_NIMBLE_2
-        const uint8_t* bytes = addr.getNative();  // NimBLE gives MAC as uint8_t[6]
+        const uint8_t* bytes = addr.getNative();
       #else
         const ble_addr_t* base_addr = addr.getBase();
         const uint8_t* bytes = base_addr->val;
       #endif
+      // NimBLE stores the lowest byte first; everything here expects display order
       for (int i = 0; i < 6; i++) {
-          out[i] = bytes[i];
+          out[i] = bytes[5 - i];
       }
   }
 #endif
@@ -6366,7 +6391,7 @@ void WiFiScan::executeWarDrive() {
       if (this->updateGeofenceState()) {
         WiFi.scanDelete();
         #ifdef HAS_BT
-          if (pBLEScan && pBLEScan->isScanning()) pBLEScan->stop();
+          if (pBLEScan && pBLEScan->isScanning()) this->stopBleScan();
           this->ble_scanning = false;
         #endif
         delay(10);
@@ -12855,8 +12880,7 @@ void WiFiScan::main(uint32_t currentTime)
       initTime = millis();
       #ifdef HAS_BT
         if (this->ble_scanning) {
-          pBLEScan->stop();
-          pBLEScan->clearResults();
+          this->stopBleScan();
           this->ble_scanning = false;
         }
         else {
@@ -12908,17 +12932,7 @@ void WiFiScan::main(uint32_t currentTime)
       initTime = millis();
       #ifdef HAS_BT
         if (this->ble_scanning) {
-          pBLEScan->stop();
-          this->bt_pending_clear = true;
-          const uint32_t callback_wait_started = millis();
-          while (bt_cb_busy && millis() - callback_wait_started < 500)
-            delay(1);
-          // A callback must not be allowed to wedge the UI forever. Stopping the
-          // scanner above prevents new callbacks; after the bounded drain any
-          // remaining true value is stale state from an early-return path.
-          bt_cb_busy = false;
-          pBLEScan->clearResults();
-          this->bt_pending_clear = false;
+          this->stopBleScan();
           this->ble_scanning = false;
         }
         else {
@@ -12979,13 +12993,7 @@ void WiFiScan::main(uint32_t currentTime)
       initTime = millis();
 
       #ifdef HAS_BT
-        this->bt_pending_clear = true;
-        pBLEScan->stop();
-        delay(5);
-        while (bt_cb_busy)
-          delay(100);
-        pBLEScan->clearResults();
-        this->bt_pending_clear = false;
+        this->stopBleScan();
         pBLEScan->start(0, scanCompleteCB, false);
       #endif
 
@@ -13059,9 +13067,7 @@ void WiFiScan::main(uint32_t currentTime)
 
     if (currentScanMode == BT_SCAN_ANALYZER) {
       #ifdef HAS_BT
-        pBLEScan->stop();
-        delay(5);
-        pBLEScan->clearResults();
+        this->stopBleScan();
         pBLEScan->start(0, scanCompleteCB, false);
       #endif
     }
