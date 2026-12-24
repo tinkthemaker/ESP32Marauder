@@ -32,6 +32,8 @@ DATA_PREFIX = "@MARAUDER:DATA:"
 END_PREFIX = "@MARAUDER:END:"
 DATA_CHUNK = 192  # must match device-side sdwrite decode limit
 ESPRESSIF_USB_VID = 0x303A
+QUIET_S = 0.35  # Silence that marks the end of a reply
+MAX_OVERRUN_S = 10.0  # How long a reply still being printed may outlast its wait
 CAPTURE_EXTS = (".pcap", ".jsonl", ".rlog")
 
 
@@ -80,7 +82,16 @@ def _open_serial_no_reset(port: str, baud: int) -> Any:
     ser.rtscts = False
     ser.dtr = False
     ser.rts = False
-    ser.open()
+    try:
+        ser.open()
+    except serial.SerialException as exc:
+        # pyserial wraps the system error, so only its text says why it failed
+        if any(reason in str(exc) for reason in ("PermissionError", "Access is denied", "Resource busy")):
+            raise DeviceError(
+                f"{port} is in use or not permitted. Close any other program using the Cardputer "
+                "(serial monitor, maractl, another agent), then try again."
+            ) from exc
+        raise
     # Keep lines deasserted after open
     try:
         ser.dtr = False
@@ -141,17 +152,24 @@ class Marauder:
             self.ser.reset_input_buffer()
             self.ser.write(cmd.encode("utf-8") + b"\r\n")
 
-    def command(self, cmd: str, wait: float = 2.0) -> str:
-        """Send a command and return everything it printed."""
+    def command(self, cmd: str, wait: float = 2.0, full: bool = False) -> str:
+        """Send a command and return what it printed.
+
+        Returns once the device goes quiet, or after wait seconds if it prints nothing.
+        With full, always listens for exactly wait seconds.
+        """
         with self._lock:
             self.send(cmd)
-            end = time.time() + wait
+            start = time.monotonic()
+            end = start + wait
+            limit = end if full else end + MAX_OVERRUN_S  # A running scan may never go quiet
             out = b""
-            while time.time() < end:
+            while time.monotonic() < min(end, limit):
                 chunk = self.ser.read(8192)
                 if chunk:
                     out += chunk
-                    end = time.time() + 0.35
+                    if not full:
+                        end = time.monotonic() + QUIET_S
             return out.decode("utf-8", "replace")
 
     def run_json_cmd(self, cmd: str, expected_command: str | None = None, timeout: float = 5.0) -> dict[str, Any]:

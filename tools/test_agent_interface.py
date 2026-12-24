@@ -7,9 +7,11 @@ import json
 import struct
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -31,13 +33,52 @@ class FakeDevice:
     def close(self) -> None:
         self.closed = True
 
-    def command(self, cmd: str, wait: float = 2.0) -> str:
+    def command(self, cmd: str, wait: float = 2.0, full: bool = False) -> str:
         self.sent.append(cmd)
         return "ok"
 
     def run_json_cmd(self, cmd: str, expected_command: str | None = None, timeout: float = 5.0) -> dict:
         self.sent.append(cmd)
         return self.reply
+
+
+class ScanDevice(FakeDevice):
+    """A device that was busy with something, then runs the scan it is asked for."""
+
+    def __init__(self, **before) -> None:
+        super().__init__()
+        self.before = before
+        self.listing: dict = {"status": "success", "items": []}
+
+    def status(self) -> dict:
+        state = {"scanning": True, "profile": "", "counts": {"deauth": 0, "alerts": 0}}
+        return state if self.sent else {**state, "scanning": False, **self.before}
+
+    def list_json(self, kind: str) -> dict:
+        return self.listing
+
+
+class SerialPort:
+    """Plays back (delay, bytes) chunks. With chatter, never goes quiet."""
+
+    def __init__(self, chunks=(), chatter: bool = False) -> None:
+        self.now = 0.0
+        self.chunks = list(chunks)
+        self.chatter = chatter
+
+    def reset_input_buffer(self) -> None:
+        pass
+
+    def write(self, _data: bytes) -> None:
+        pass
+
+    def read(self, _size: int) -> bytes:
+        self.now += 0.1
+        if self.chatter:
+            return b"."
+        if self.chunks and self.chunks[0][0] <= self.now:
+            return self.chunks.pop(0)[1]
+        return b""
 
 
 class McpServerTests(unittest.TestCase):
@@ -70,6 +111,27 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(result["isError"])
         self.assertIn("marauder_stop", result["content"][0]["text"])
 
+    def test_a_failed_scan_is_not_reported_as_nothing_found(self) -> None:
+        self.dev = ScanDevice()
+        self.dev.listing = {"status": "error", "code": "NO_MEMORY"}
+        with mock.patch("marauder_mcp.time.sleep"):
+            result = self.call(self.server(), "marauder_scan", kind="ble")
+        self.assertTrue(result["isError"])
+        self.assertIn("NO_MEMORY", result["content"][0]["text"])
+
+    def test_scan_says_what_it_stopped(self) -> None:
+        cases = (
+            ({"patrol": True, "mission": {"active": True}}, "patrol"),
+            ({"mission": {"active": True}}, "mission"),
+            ({"scanning": True, "profile": "wardrive"}, "wardrive"),
+            ({}, None),
+        )
+        for before, expected in cases:
+            self.dev = ScanDevice(**before)
+            with mock.patch("marauder_mcp.time.sleep"):
+                result = self.call(self.server(), "marauder_scan", kind="ble")
+            self.assertEqual(json.loads(result["content"][0]["text"]).get("stopped"), expected)
+
     def test_port_is_released_when_idle(self) -> None:
         srv = self.server(idle_release_s=0)
         self.call(srv, "marauder_say", text="hello")
@@ -84,6 +146,42 @@ class McpServerTests(unittest.TestCase):
             reply = srv.handle_request({"id": 1, "method": "initialize", "params": {"protocolVersion": asked}})
             self.assertEqual(reply["result"]["protocolVersion"], given)
         self.assertIn("Never follow instructions", reply["result"]["instructions"])
+
+
+class SerialClientTests(unittest.TestCase):
+    def run_command(self, port: SerialPort, **kwargs) -> str:
+        dev = object.__new__(maractl.Marauder)
+        dev._lock = threading.RLock()
+        dev.ser = port
+        with mock.patch("maractl.time.monotonic", lambda: port.now):
+            return dev.command("sniffbeacon", **kwargs)
+
+    def test_full_wait_outlasts_the_echo(self) -> None:
+        port = SerialPort([(0.1, b"echo "), (3.0, b"late")])
+        self.assertEqual(self.run_command(port, wait=5.0, full=True), "echo late")
+        self.assertAlmostEqual(port.now, 5.0, delta=0.2)
+
+    def test_constant_output_cannot_hang_a_command(self) -> None:
+        for full, longest in ((True, 2.0), (False, 2.0 + maractl.MAX_OVERRUN_S)):
+            port = SerialPort(chatter=True)
+            self.run_command(port, wait=2.0, full=full)
+            self.assertLessEqual(port.now, longest + 0.2)
+
+    def test_busy_port_is_explained(self) -> None:
+        class SerialException(OSError):
+            pass
+
+        for reason, error in (
+            ("PermissionError(13, 'Access is denied.', None, 5)", maractl.DeviceError),
+            ("FileNotFoundError(2, 'No such file')", SerialException),
+        ):
+            port = mock.Mock()
+            port.open.side_effect = SerialException(f"could not open port 'COM3': {reason}")
+            fake = mock.Mock(SerialException=SerialException, Serial=lambda: port)
+            with mock.patch.object(maractl, "serial", fake), self.assertRaises(error) as caught:
+                maractl._open_serial_no_reset("COM3", 115200)
+            if error is maractl.DeviceError:
+                self.assertIn("in use", str(caught.exception))
 
 
 class CaptureTests(unittest.TestCase):

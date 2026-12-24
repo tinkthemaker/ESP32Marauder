@@ -102,7 +102,7 @@ For another client, use an absolute path:
 
 | To | Use |
 |---|---|
-| Look around now | `marauder_scan` (`wifi`, `ble`, `deauth`, `airtag`, `flipper`): results in one call |
+| Look around now | `marauder_scan` (`wifi`, `ble`, `deauth`, `airtag`, `flipper`): results in one call. Ends a running patrol, and says so in `stopped` |
 | Watch unattended | `marauder_run_profile` with `patrol`, then `marauder_alerts` |
 | Search past captures | `marauder_stop`, `marauder_sync` until `remaining` is 0, `marauder_query_db` |
 | Tell the person something | `marauder_say` |
