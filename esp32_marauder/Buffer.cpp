@@ -8,7 +8,12 @@ Buffer::Buffer(){
 }
 
 void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
-  int i=0;
+  // Start after the last root-level capture made this boot; probing from 0 every
+  // time gets slow once the card holds hundreds of captures.
+  static String last_name;
+  static int next_index = 0;
+  const bool resume = !directory && last_name == name;
+  int i = resume ? next_index : 0;
   String prefix = directory ? String(directory) + "/" : "/";
   if (is_pcap) {
     do{
@@ -27,6 +32,11 @@ void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
       fileName = prefix+String(name)+"_"+(String)i+".gpx";
       i++;
     } while(fs->exists(fileName));
+  }
+
+  if (!directory) {
+    last_name = name;
+    next_index = i;
   }
 
   Serial.println(fileName);

@@ -114,9 +114,15 @@ bool ReconMission::start(ReconMode mode) {
     session_dir[0] = '\0';
     if (sd_obj.supported) {
       SD.mkdir("/recon");
-      for (uint16_t index = 0; index < 10000; index++) {
+      // Start after the last session made this boot; probing from 0 every time
+      // gets slow once the card holds hundreds of sessions.
+      static uint16_t next_index = 0;
+      for (uint16_t index = next_index; index < 10000; index++) {
         snprintf(session_dir, sizeof(session_dir), "/recon/m%04u", index);
-        if (!SD.exists(session_dir) && SD.mkdir(session_dir)) break;
+        if (!SD.exists(session_dir) && SD.mkdir(session_dir)) {
+          next_index = index + 1;
+          break;
+        }
         session_dir[0] = '\0';
       }
       if (session_dir[0]) buffer_obj.setDirectory(session_dir);

@@ -1,4 +1,7 @@
 #include "CommandLine.h"
+#ifdef HAS_SD
+  #include <ff.h>
+#endif
 #include "NeuralCore.h"
 #include "SdStreamProtocol.h"
 #include "mbedtls/base64.h"
@@ -614,27 +617,37 @@ void CommandLine::runCommand(String input) {
         Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"ls\",\"status\":\"success\",\"path\":\""));
         Serial.print(NeuralCore::escapeJson(path));
         Serial.print(F("\",\"entries\":["));
-        bool first = true;
-        File entry = dir.openNextFile();
-        while (entry) {
-          if (!first) Serial.print(',');
-          first = false;
-          String ep = String(entry.path());
-          String en = ep;
-          int slash = en.lastIndexOf('/');
-          if (slash >= 0) en = en.substring(slash + 1);
-          Serial.printf(
-            "{\"name\":\"%s\",\"path\":\"%s\",\"dir\":%s,\"size\":%u,\"mtime\":%u}",
-            NeuralCore::escapeJson(en).c_str(),
-            NeuralCore::escapeJson(ep).c_str(),
-            entry.isDirectory() ? "true" : "false",
-            static_cast<unsigned int>(entry.size()),
-            static_cast<unsigned int>(entry.getLastWrite())
-          );
-          entry.close();
-          entry = dir.openNextFile();
-        }
         dir.close();
+        // Read FatFs directly: it returns size and date with each name. The File
+        // API looks every file up again, which took a minute for 500 files.
+        FF_DIR listing;
+        FILINFO info;
+        String base = path;
+        while (base.endsWith("/")) base.remove(base.length() - 1);
+        bool first = true;
+        if (f_opendir(&listing, ("0:" + (base.length() ? base : String("/"))).c_str()) == FR_OK) {
+          while (f_readdir(&listing, &info) == FR_OK && info.fname[0]) {
+            if (info.fattrib & AM_HID) continue;
+            struct tm modified = {};
+            modified.tm_year = (info.fdate >> 9) + 80;
+            modified.tm_mon = ((info.fdate >> 5) & 15) - 1;
+            modified.tm_mday = info.fdate & 31;
+            modified.tm_hour = info.ftime >> 11;
+            modified.tm_min = (info.ftime >> 5) & 63;
+            modified.tm_sec = (info.ftime & 31) * 2;
+            if (!first) Serial.print(',');
+            first = false;
+            Serial.printf(
+              "{\"name\":\"%s\",\"path\":\"%s\",\"dir\":%s,\"size\":%u,\"mtime\":%u}",
+              NeuralCore::escapeJson(info.fname).c_str(),
+              NeuralCore::escapeJson(base + "/" + info.fname).c_str(),
+              (info.fattrib & AM_DIR) ? "true" : "false",
+              static_cast<unsigned int>(info.fsize),
+              static_cast<unsigned int>(mktime(&modified))
+            );
+          }
+          f_closedir(&listing);
+        }
         Serial.println(F("]}"));
       }
     #endif
