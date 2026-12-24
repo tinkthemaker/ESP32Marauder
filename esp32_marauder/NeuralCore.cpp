@@ -114,7 +114,7 @@ void NeuralCore::RunSetup() {
 
 void NeuralCore::main(uint32_t currentTime) {
   drainEvents(currentTime);
-  updateMission(currentTime);
+  updateMission();
   updateLed(currentTime);
 
   #ifdef HAS_SD
@@ -259,12 +259,93 @@ void NeuralCore::drainEvents(uint32_t now) {
       }
     }
     else if (e.type == NM_EVT_ALERT) {
-      triggerAlert(e.text1, e.text2, e.rssi, e.channel, false);
+      if (recordAlert(e.text1, e.text2, e.rssi, now))
+        announceAlert(e.text1, e.text2, e.rssi, e.channel, false);
     }
   }
 }
 
+// Scans report the same tracker over and over. Alert on the first sighting (or
+// when it returns after NM_ALERT_REARM_MS) and only count the rest.
+bool NeuralCore::recordAlert(const char* kind, const char* detail, int8_t rssi, uint32_t now) {
+  char key[sizeof(alert_devices[0].key)];
+  snprintf(key, sizeof(key), "%s:%s", kind, detail);
+
+  int slot = 0;
+  for (int i = 0; i < NM_ALERT_DEVICES_MAX; ++i) {
+    NeuralAlertDevice& d = alert_devices[i];
+    // Different scan modes report "Flipper" and "FLIPPER" for the same device
+    if (d.count > 0 && strcasecmp(d.key, key) == 0) {
+      const bool returned = now - d.last_seen_ms >= NM_ALERT_REARM_MS;
+      d.count++;
+      d.last_seen_ms = now;
+      d.rssi = rssi;
+      last_alert_device = i;
+      if (!returned) alert_repeats++;
+      return returned;
+    }
+    // Otherwise take a free slot, or the one unseen for longest
+    if (alert_devices[slot].count > 0 &&
+        (d.count == 0 || now - d.last_seen_ms > now - alert_devices[slot].last_seen_ms))
+      slot = i;
+  }
+
+  strlcpy(alert_devices[slot].key, key, sizeof(alert_devices[slot].key));
+  alert_devices[slot].count = 1;
+  alert_devices[slot].first_seen_ms = now;
+  alert_devices[slot].last_seen_ms = now;
+  alert_devices[slot].rssi = rssi;
+  last_alert_device = slot;
+  return true;
+}
+
 void NeuralCore::triggerAlert(const char* kind, const char* detail, int8_t rssi, uint8_t channel, bool siren) {
+  recordAlert(kind ? kind : "ALERT", detail ? detail : "", rssi, millis());
+  announceAlert(kind, detail, rssi, channel, siren);
+}
+
+// Alert history, so a host that connects later still sees what happened.
+String NeuralCore::alertsJson() const {
+  const uint32_t now = millis();
+  const uint32_t epoch = epochNow();
+  String out = "[";
+  for (int i = 0; i < NM_ALERT_DEVICES_MAX; ++i) {
+    const NeuralAlertDevice& d = alert_devices[i];
+    if (d.count == 0) continue;
+    const uint32_t ago_s = (now - d.last_seen_ms) / 1000UL;
+    const char* detail = strchr(d.key, ':');
+    if (out.length() > 1) out += ",";
+    out += "{\"kind\":\"" + escapeJson(String(d.key).substring(0, detail ? detail - d.key : 0)) + "\"";
+    out += ",\"detail\":\"" + escapeJson(detail ? detail + 1 : d.key) + "\"";
+    out += ",\"count\":" + String((unsigned long)d.count);
+    out += ",\"rssi\":" + String((int)d.rssi);
+    out += ",\"first_seen_s_ago\":" + String((unsigned long)((now - d.first_seen_ms) / 1000UL));
+    out += ",\"last_seen_s_ago\":" + String((unsigned long)ago_s);
+    out += ",\"last_seen_epoch\":" + String((unsigned long)(epoch ? epoch - ago_s : 0)) + "}";
+  }
+  out += "]";
+  return out;
+}
+
+uint32_t NeuralCore::epochNow() {
+  const time_t now = time(nullptr);
+  return now >= NM_EPOCH_MIN ? (uint32_t)now : 0;
+}
+
+bool NeuralCore::setEpoch(uint32_t epoch) {
+  if (epoch < NM_EPOCH_MIN) return false;
+  const timeval tv = {(time_t)epoch, 0};
+  return settimeofday(&tv, nullptr) == 0;
+}
+
+void NeuralCore::showMessage(const String& text) {
+  strlcpy(message_text, text.c_str(), sizeof(message_text));
+  message_ms = millis();
+  if (text.length()) playBeep();
+  if (hud_active && !backlight_blanked) renderHud(false);
+}
+
+void NeuralCore::announceAlert(const char* kind, const char* detail, int8_t rssi, uint8_t channel, bool siren) {
   uint32_t now = millis();
   alert_total++;
   last_alert_ms = now;
@@ -312,21 +393,39 @@ void NeuralCore::checkWatchlist(const char* mac_str, const char* text_str, uint3
   }
 }
 
+#ifdef HAS_SD
+// One directory pass. Probing ble_0, ble_1, ... with SD.exists() rescans the
+// directory for every candidate and took 13.7 s with ~250 logs.
+static int nextBleLogIndex() {
+  int next = 0;
+  File dir = SD.open("/ble");
+  if (!dir) return next;
+  for (String path = dir.getNextFileName(); path.length(); path = dir.getNextFileName()) {
+    int idx = -1;
+    if (sscanf(path.c_str(), "/ble/ble_%d.jsonl", &idx) == 1 && idx >= next) next = idx + 1;
+  }
+  dir.close();
+  return next;
+}
+#endif
+
 bool NeuralCore::startBleLog() {
   #ifdef HAS_SD
     if (ble_log_active) return true;
     if (!sd_obj.supported) return false;
     if (!SD.exists("/ble")) SD.mkdir("/ble");
 
-    int idx = 0;
+    // Remember the next index; rescan only on first use or if the card changed.
+    static int next_idx = -1;
     char candidate[32];
-    while (idx < 9999) {
-      snprintf(candidate, sizeof(candidate), "/ble/ble_%d.jsonl", idx);
-      if (!SD.exists(candidate)) break;
-      idx++;
+    if (next_idx >= 0) snprintf(candidate, sizeof(candidate), "/ble/ble_%d.jsonl", next_idx);
+    if (next_idx < 0 || SD.exists(candidate)) {
+      next_idx = nextBleLogIndex();
+      snprintf(candidate, sizeof(candidate), "/ble/ble_%d.jsonl", next_idx);
     }
     nm_ble_file = SD.open(candidate, FILE_WRITE);
     if (!nm_ble_file) return false;
+    next_idx++;
 
     strlcpy(ble_log_path, candidate, sizeof(ble_log_path));
     ble_log_active = true;
@@ -376,9 +475,9 @@ void NeuralCore::processBleLog(const NeuralQueuedEvent& evt, uint32_t now) {
 
     String mac_s = macToStr(evt.mac);
     nm_ble_file.printf(
-      "{\"ts\":%lu,\"mac\":\"%s\",\"rssi\":%d,\"name\":\"%s\",\"type\":\"%s\","
+      "{\"epoch\":%lu,\"ts\":%lu,\"mac\":\"%s\",\"rssi\":%d,\"name\":\"%s\",\"type\":\"%s\","
       "\"mfg\":\"0x%04x\",\"svc\":\"%s\"}\n",
-      (unsigned long)now, mac_s.c_str(), (int)evt.rssi,
+      (unsigned long)epochNow(), (unsigned long)now, mac_s.c_str(), (int)evt.rssi,
       escapeJson(evt.text1).c_str(), escapeJson(evt.text2).c_str(),
       (unsigned int)evt.extra, escapeJson(evt.text3).c_str()
     );
@@ -396,7 +495,27 @@ void NeuralCore::processBleLog(const NeuralQueuedEvent& evt, uint32_t now) {
 }
 
 bool NeuralCore::isAudioMuted() const {
-  return settings_obj.loadSetting<bool>("StealthAudio");
+  return stealth_active || settings_obj.loadSetting<bool>("StealthAudio");
+}
+
+bool NeuralCore::isLedEnabled() const {
+  return !stealth_active && settings_obj.loadSetting<bool>("EnableLED");
+}
+
+// Stealth only overrides the user's audio and LED settings while it runs.
+void NeuralCore::setStealth(bool enabled) {
+  if (stealth_active == enabled) return;
+  stealth_active = enabled;
+  #ifdef HAS_SCREEN
+    if (enabled) {
+      backlightOff();
+      backlight_blanked = true;
+    } else if (backlight_blanked) {
+      backlightOn();
+      backlight_blanked = false;
+      hud_needs_full_redraw = true;
+    }
+  #endif
 }
 
 bool NeuralCore::setAudioMuted(bool muted) {
@@ -528,7 +647,8 @@ void NeuralCore::notifySyncActivity() {
 
 void NeuralCore::onScanStopped() {
   stopBleLog();
-  if (!mission_stopping_step && !mission_active) {
+  if (!mission_stepping && !mission_active) {
+    setStealth(false);
     strlcpy(active_profile, "IDLE", sizeof(active_profile));
   }
 }
@@ -558,7 +678,7 @@ void NeuralCore::updateLed(uint32_t now) {
     if (now - last_led_ms < 80) return;
     last_led_ms = now;
 
-    if (!settings_obj.loadSetting<bool>("EnableLED")) {
+    if (!isLedEnabled()) {
       if (last_led_r != 0 || last_led_g != 0 || last_led_b != 0) {
         led_obj.setColor(0, 0, 0);
         last_led_r = last_led_g = last_led_b = 0;
@@ -609,10 +729,25 @@ void NeuralCore::updateLed(uint32_t now) {
   #endif
 }
 
+// Skip the write when already on; patrol gets here every cycle.
+void NeuralCore::enablePcapSaving() {
+  if (!settings_obj.loadSetting<bool>("SavePCAP"))
+    settings_obj.saveSetting<bool>("SavePCAP", true);
+}
+
 bool NeuralCore::runProfile(const String& raw_name) {
   String name = raw_name;
   name.trim();
   name.toLowerCase();
+
+  if (!mission_stepping) stopMission(); // Picking a profile replaces any mission
+  if (name != "stealth") setStealth(false);
+
+  if (name == "patrol") {
+    if (!startMission(NM_PATROL_SPEC, true)) return false;
+    patrol_active = true;
+    return true;
+  }
 
   if (wifi_scan_obj.scanning()) {
     cli_obj.runCommand("stopscan");
@@ -621,7 +756,7 @@ bool NeuralCore::runProfile(const String& raw_name) {
 
   if (name == "probe") {
     strlcpy(active_profile, "PROBE", sizeof(active_profile));
-    settings_obj.saveSetting<bool>("SavePCAP", true);
+    enablePcapSaving();
     cli_obj.runCommand("recon wifi");
     playBeep();
     return true;
@@ -641,19 +776,14 @@ bool NeuralCore::runProfile(const String& raw_name) {
   }
   if (name == "wardrive") {
     strlcpy(active_profile, "WARDRIVE", sizeof(active_profile));
-    settings_obj.saveSetting<bool>("SavePCAP", true);
+    enablePcapSaving();
     cli_obj.runCommand("wardrive");
     playBeep();
     return true;
   }
   if (name == "stealth") {
     strlcpy(active_profile, "STEALTH", sizeof(active_profile));
-    settings_obj.saveSetting<bool>("StealthAudio", true);
-    settings_obj.saveSetting<bool>("EnableLED", false);
-    #ifdef HAS_SCREEN
-      backlightOff();
-      backlight_blanked = true;
-    #endif
+    setStealth(true);
     cli_obj.runCommand("sniffprobe");
     return true;
   }
@@ -683,7 +813,7 @@ static bool mapMissionTokenToCli(const String& token, String& out_cmd) {
 }
 
 bool NeuralCore::startMission(const String& spec, bool loop_mission) {
-  stopMission(false);
+  stopMission();
 
   String work = spec;
   work.trim();
@@ -726,44 +856,55 @@ bool NeuralCore::startMission(const String& spec, bool loop_mission) {
   #ifdef HAS_SD
     if (sd_obj.supported && sd_total_mb > 0 && sd_free_mb < 16) {
       triggerAlert("SD LOW SPACE", String(sd_free_mb).c_str(), 0, 0, true);
-      stopMission(false);
+      stopMission();
       return false;
     }
   #endif
 
-  cli_obj.runCommand(String(mission_steps[0].cmd));
+  runMissionStep();
   return true;
 }
 
-void NeuralCore::stopMission(bool internal_step) {
-  if (!mission_active && !internal_step) return;
-  if (!internal_step) {
-    mission_active = false;
-    mission_step_count = 0;
-    mission_step_idx = 0;
-    strlcpy(active_profile, "IDLE", sizeof(active_profile));
-  }
+void NeuralCore::runMissionStep() {
+  setStealth(false); // A stealth step turns it back on
+  mission_stepping = true;
+  cli_obj.runCommand(String(mission_steps[mission_step_idx].cmd));
+  mission_stepping = false;
 }
 
-void NeuralCore::updateMission(uint32_t now) {
+void NeuralCore::stopMission() {
+  if (!mission_active) return;
+  mission_active = false;
+  patrol_active = false;
+  mission_step_count = 0;
+  mission_step_idx = 0;
+  strlcpy(active_profile, "IDLE", sizeof(active_profile));
+  setStealth(false);
+}
+
+void NeuralCore::updateMission() {
   if (!mission_active || mission_step_count == 0) return;
+
+  // Not the loop's timestamp: a step started later in the same loop pass would
+  // look like it began in the future and expire at once.
+  const uint32_t now = millis();
 
   if (now - mission_step_start_ms < mission_steps[mission_step_idx].duration_ms) {
     return;
   }
 
-  mission_stopping_step = true;
+  mission_stepping = true;
   if (wifi_scan_obj.scanning()) {
     cli_obj.runCommand("stopscan");
     delay(250);
   }
-  mission_stopping_step = false;
+  mission_stepping = false;
 
   refreshSdStats(true);
   #ifdef HAS_SD
     if (sd_obj.supported && sd_total_mb > 0 && sd_free_mb < 16) {
       triggerAlert("SD LOW SPACE", String(sd_free_mb).c_str(), 0, 0, true);
-      stopMission(false);
+      stopMission();
       return;
     }
   #endif
@@ -773,14 +914,14 @@ void NeuralCore::updateMission(uint32_t now) {
     if (mission_loop) {
       mission_step_idx = 0;
     } else {
-      stopMission(false);
+      stopMission();
       playChime();
       return;
     }
   }
 
   mission_step_start_ms = millis();
-  cli_obj.runCommand(String(mission_steps[mission_step_idx].cmd));
+  runMissionStep();
 }
 
 String NeuralCore::missionStatusJson() const {
@@ -922,6 +1063,17 @@ void NeuralCore::setHudActive(bool active) {
   #endif
 }
 
+// Start patrol at power-on. Leaves any other autorun command alone.
+void NeuralCore::togglePatrolAutorun() {
+  const String current = settings_obj.loadSetting<String>("AutorunCmd");
+  if (current.length() > 0 && current != NM_PATROL_AUTORUN) {
+    triggerAlert("AUTORUN", "other command set", 0, 0);
+    return;
+  }
+  settings_obj.saveSetting<bool>("AutorunCmd", String(current.length() ? "" : NM_PATROL_AUTORUN));
+  playBeep();
+}
+
 void NeuralCore::handleHudKeys(uint32_t now) {
   #if defined(HAS_SCREEN) && defined(MARAUDER_CARDPUTER)
     marauder_keyboard.updateKeyList();
@@ -941,14 +1093,16 @@ void NeuralCore::handleHudKeys(uint32_t now) {
     else if (hit('2')) { runProfile("ble"); renderHud(false); }
     else if (hit('3')) { runProfile("watchdog"); renderHud(false); }
     else if (hit('4')) { runProfile("wardrive"); renderHud(false); }
+    else if (hit('5')) { runProfile("patrol"); renderHud(false); }
+    else if (hit('a') || hit('A')) { togglePatrolAutorun(); renderHud(false); }
     else if (hit('x') || hit('X') || hit(KEY_ENTER)) {
-      stopMission(false);
+      stopMission();
       if (wifi_scan_obj.scanning()) cli_obj.runCommand("stopscan");
       playBeep();
       renderHud(false);
     }
     else if (hit('m') || hit('M')) {
-      setAudioMuted(!isAudioMuted());
+      setAudioMuted(!settings_obj.loadSetting<bool>("StealthAudio"));
       if (!isAudioMuted()) playBeep();
       renderHud(false);
     }
@@ -1047,7 +1201,7 @@ void NeuralCore::renderHud(bool force) {
 
         tft.setTextColor(NM_DIM, NM_BG);
         tft.setCursor(2, 124);
-        tft.print("[1]PRB [2]BLE [3]WDG [X]STP [H]MENU");
+        tft.print("1PRB 2BLE 3WDG 4WRD 5PATROL XSTOP HMENU");
 
         hud_cache.reset();
         hud_needs_full_redraw = false;
@@ -1155,7 +1309,7 @@ void NeuralCore::renderHud(bool force) {
         tft.setTextColor(cur_muted ? NM_DIM : NM_AMBER, NM_BG);
         tft.print(cur_muted ? "AUD:MUTE" : "AUD:ON  ");
       }
-      int8_t cur_led = settings_obj.loadSetting<bool>("EnableLED") ? 1 : 0;
+      int8_t cur_led = isLedEnabled() ? 1 : 0;
       if (cur_led != hud_cache.led_on) {
         hud_cache.led_on = cur_led;
         tft.setCursor(128, 91);
@@ -1210,7 +1364,7 @@ void NeuralCore::renderHud(bool force) {
 
       tft.setTextColor(NM_DIM, NM_BG);
       tft.setCursor(2, 124);
-      tft.print("[1]PRB [2]BLE [3]WDG [4]WRD [X]STP [H]MNU");
+      tft.print("1PRB 2BLE 3WDG 4WRD 5PATROL XSTOP HMENU");
 
       hud_cache.reset();
       hud_needs_full_redraw = false;
@@ -1237,8 +1391,9 @@ void NeuralCore::renderHud(bool force) {
       uint32_t dur = mission_steps[mission_step_idx].duration_ms;
       uint32_t rem = (el < dur) ? (dur - el) / 1000UL : 0;
       mode_color = NM_GOLD;
-      snprintf(mode_buf, sizeof(mode_buf), "MISSION %u/%u %lus        ",
-               (unsigned)mission_step_idx + 1, (unsigned)mission_step_count, (unsigned long)rem);
+      snprintf(mode_buf, sizeof(mode_buf), "%s %u/%u %s %lus            ",
+               patrol_active ? "PATROL" : "MISSION", (unsigned)mission_step_idx + 1,
+               (unsigned)mission_step_count, active_profile, (unsigned long)rem);
     } else if (wifi_scan_obj.scanning()) {
       mode_color = NM_GOLD;
       snprintf(mode_buf, sizeof(mode_buf), "ACTIVE: %-18s", active_profile);
@@ -1321,7 +1476,7 @@ void NeuralCore::renderHud(bool force) {
       tft.setTextColor(cur_muted ? NM_DIM : NM_AMBER, NM_BG);
       tft.print(cur_muted ? "AUD:MUTE" : "AUD:ON  ");
     }
-    int8_t cur_led = settings_obj.loadSetting<bool>("EnableLED") ? 1 : 0;
+    int8_t cur_led = isLedEnabled() ? 1 : 0;
     if (cur_led != hud_cache.led_on) {
       hud_cache.led_on = cur_led;
       tft.setCursor(182, 91);
@@ -1335,6 +1490,11 @@ void NeuralCore::renderHud(bool force) {
     char banner_buf[44];
     if (show_alert) {
       snprintf(banner_buf, sizeof(banner_buf), "! %-36s", last_alert_text);
+    } else if (message_text[0] && millis() - message_ms < 60000) {
+      snprintf(banner_buf, sizeof(banner_buf), "> %-36s", message_text);
+    } else if (last_alert_device >= 0) {
+      const NeuralAlertDevice& d = alert_devices[last_alert_device];
+      snprintf(banner_buf, sizeof(banner_buf), "SEEN %lux %-28.28s", (unsigned long)d.count, d.key);
     } else {
       String ar = settings_obj.loadSetting<String>("AutorunCmd");
       if (ar.length() > 30) ar = ar.substring(0, 30);
@@ -1381,6 +1541,7 @@ String NeuralCore::statusJson() {
   out += "\"base_version\":\"" + escapeJson(version_number) + "\",";
   out += "\"hardware\":\"" + escapeJson(HARDWARE_NAME) + "\",";
   out += "\"uptime_ms\":" + String((unsigned long)millis()) + ",";
+  out += "\"epoch\":" + String((unsigned long)epochNow()) + ",";
   out += "\"free_heap\":" + String((unsigned long)esp_get_free_heap_size()) + ",";
   out += "\"battery_pct\":" + String(bat) + ",";
   out += "\"temp_c\":" + String(temperatureRead(), 1) + ",";
@@ -1399,17 +1560,20 @@ String NeuralCore::statusJson() {
          ",\"probe\":" + String(probe_req_ssids ? probe_req_ssids->size() : 0) +
          ",\"ble\":" + String(ble_devices ? ble_devices->size() : 0) +
          ",\"deauth\":" + String((unsigned long)deauth_total) +
-         ",\"alerts\":" + String((unsigned long)alert_total) + "},";
+         ",\"alerts\":" + String((unsigned long)alert_total) +
+         ",\"alert_repeats\":" + String((unsigned long)alert_repeats) + "},";
   out += "\"ble_log\":{\"active\":" + String(ble_log_active ? "true" : "false") +
          ",\"path\":\"" + escapeJson(ble_log_path) + "\"" +
          ",\"logged\":" + String((unsigned long)ble_logged_total) +
          ",\"unique\":" + String((unsigned long)ble_logged_unique) + "},";
   out += "\"mission\":" + missionStatusJson() + ",";
+  out += "\"patrol\":" + String(patrol_active ? "true" : "false") + ",";
+  out += "\"stealth\":" + String(stealth_active ? "true" : "false") + ",";
   out += "\"stream_json\":" + String(stream_json ? "true" : "false") + ",";
   out += "\"hud_active\":" + String(hud_active ? "true" : "false") + ",";
   out += "\"bjorn_connected\":" + String(isBjornConnected() ? "true" : "false") + ",";
   out += "\"audio_muted\":" + String(isAudioMuted() ? "true" : "false") + ",";
-  out += "\"led_enabled\":" + String(settings_obj.loadSetting<bool>("EnableLED") ? "true" : "false") + ",";
+  out += "\"led_enabled\":" + String(isLedEnabled() ? "true" : "false") + ",";
   out += "\"watchlist_count\":" + String(watchCount()) + ",";
   out += "\"autorun\":\"" + escapeJson(autorun) + "\"";
   out += "}";

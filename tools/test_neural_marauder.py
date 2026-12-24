@@ -137,6 +137,9 @@ class NeuralMarauderTests(unittest.TestCase):
             def ls_json(self, path: str):
                 return {"protocol": 1, "command": "ls", "path": path, "status": "success", "entries": []}
 
+            def set_clock(self):
+                pass
+
             def close(self):
                 pass
 
@@ -154,7 +157,7 @@ class NeuralMarauderTests(unittest.TestCase):
             list_resp = srv.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             tool_names = {t["name"] for t in list_resp["result"]["tools"]}
             self.assertIn("marauder_status", tool_names)
-            self.assertIn("marauder_sync_and_ingest", tool_names)
+            self.assertIn("marauder_sync", tool_names)
             self.assertIn("marauder_hardware", tool_names)
 
             call_resp = srv.handle_request({

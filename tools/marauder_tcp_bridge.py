@@ -24,6 +24,8 @@ if str(THIS_DIR) not in sys.path:
 
 import maractl  # noqa: E402
 
+SERIAL_RETRY_S = 2.0
+
 
 class SerialTcpBridge:
     def __init__(self, serial_port: str, baud: int, host: str, port: int) -> None:
@@ -51,13 +53,29 @@ class SerialTcpBridge:
             except OSError:
                 pass
 
+    def _reopen_serial(self) -> None:
+        """Reopen the port after a USB drop, retrying until it is back."""
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+        while not self.stop_event.wait(SERIAL_RETRY_S):
+            try:
+                self.ser = maractl._open_serial_no_reset(self.serial_port, self.baud)
+                print(f"[bridge] {self.serial_port} reopened", flush=True)
+                return
+            except Exception:
+                continue
+
     def _serial_to_tcp(self) -> None:
         while not self.stop_event.is_set():
             try:
                 data = self.ser.read(4096)
             except Exception as exc:
-                print(f"[bridge] serial read error: {exc}", flush=True)
-                time.sleep(0.2)
+                if self.stop_event.is_set():
+                    break
+                print(f"[bridge] serial read error: {exc}; reopening", flush=True)
+                self._reopen_serial()
                 continue
             if not data:
                 continue

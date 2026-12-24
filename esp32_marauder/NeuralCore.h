@@ -25,6 +25,12 @@
 #define NM_BLE_LRU_SIZE     64
 #define NM_WATCHLIST_MAX    16
 #define NM_MISSION_MAX_STEPS 8
+#define NM_ALERT_DEVICES_MAX 32
+#define NM_EPOCH_MIN         1700000000UL // Anything earlier means the clock was never set
+#define NM_ALERT_REARM_MS    600000UL // Alert again if unseen for 10 minutes
+
+#define NM_PATROL_SPEC    "probe:60,ble:45,watchdog:30"
+#define NM_PATROL_AUTORUN "profile run patrol"
 
 enum NeuralEventType : uint8_t {
   NM_EVT_NONE = 0,
@@ -64,6 +70,14 @@ struct NeuralBleLruEntry {
   bool used;
 };
 
+struct NeuralAlertDevice {
+  char key[40];       // "KIND:detail"
+  uint32_t count;     // 0 = unused slot
+  uint32_t first_seen_ms;
+  uint32_t last_seen_ms;
+  int8_t rssi;
+};
+
 class NeuralCore {
  public:
   void RunSetup();
@@ -85,6 +99,7 @@ class NeuralCore {
   void playSiren();
   bool isAudioMuted() const;
   bool setAudioMuted(bool muted);
+  bool isLedEnabled() const;
 
   // IR TX (GPIO44 on Cardputer v1.0)
   bool sendIrNec(uint16_t addr, uint8_t cmd);
@@ -110,7 +125,9 @@ class NeuralCore {
   // Profiles & Timed Missions
   bool runProfile(const String& name);
   bool startMission(const String& spec, bool loop_mission);
-  void stopMission(bool internal_step = false);
+  void stopMission();
+  // True while a mission is switching steps, so its own stopscan can't end it
+  bool isMissionStepping() const { return mission_stepping; }
   bool isMissionActive() const { return mission_active; }
   String missionStatusJson() const;
   const char* activeProfileName() const { return active_profile; }
@@ -139,6 +156,14 @@ class NeuralCore {
   uint32_t sdTotalMb() const { return sd_total_mb; }
   uint32_t deauthTotal() const { return deauth_total; }
   uint32_t alertTotal() const { return alert_total; }
+  String alertsJson() const;
+
+  // Wall clock, set by the host over serial. 0 until then; lost at power-off.
+  static uint32_t epochNow();
+  static bool setEpoch(uint32_t epoch);
+
+  // Short text from the host or an AI agent, shown on the HUD for a minute
+  void showMessage(const String& text);
   String statusJson();
 
   static String escapeJson(const String& s);
@@ -149,8 +174,14 @@ class NeuralCore {
   void processBleLog(const NeuralQueuedEvent& evt, uint32_t now);
   void checkWatchlist(const char* mac_str, const char* text_str, uint32_t now);
   void triggerAlert(const char* kind, const char* detail, int8_t rssi, uint8_t channel, bool siren = false);
+  bool recordAlert(const char* kind, const char* detail, int8_t rssi, uint32_t now);
+  void announceAlert(const char* kind, const char* detail, int8_t rssi, uint8_t channel, bool siren);
+  void setStealth(bool enabled);
+  void togglePatrolAutorun();
+  void enablePcapSaving();
+  void runMissionStep();
   void updateLed(uint32_t currentTime);
-  void updateMission(uint32_t currentTime);
+  void updateMission();
   void loadWatchlist();
   void saveWatchlist();
 
@@ -176,10 +207,15 @@ class NeuralCore {
   uint32_t last_deauth_alarm_ms = 0;
   uint32_t deauth_total = 0;
   uint32_t alert_total = 0;
+  uint32_t alert_repeats = 0;
+  NeuralAlertDevice alert_devices[NM_ALERT_DEVICES_MAX] = {};
+  int8_t last_alert_device = -1;
 
   // Alert banner state
   char last_alert_text[44] = {};
   uint32_t last_alert_ms = 0;
+  char message_text[38] = {};
+  uint32_t message_ms = 0;
   uint32_t last_sync_ms = 0;
 
   // Stream / Profile / Mission
@@ -187,7 +223,9 @@ class NeuralCore {
   char active_profile[20] = "IDLE";
   bool mission_active = false;
   bool mission_loop = false;
-  bool mission_stopping_step = false;
+  bool mission_stepping = false;
+  bool patrol_active = false;
+  bool stealth_active = false; // Overrides audio/LED/backlight; never saved
   uint8_t mission_step_count = 0;
   uint8_t mission_step_idx = 0;
   uint32_t mission_step_start_ms = 0;

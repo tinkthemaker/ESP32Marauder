@@ -63,7 +63,7 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
   JSONL, and Recon (`RCN1`/`PRB1`/`REL1`) ingest into SQLite with SHA-256
   idempotency and built-in OUI vendor lookup.
 - `tools/marauder_mcp.py` — Zero-dependency MCP stdio server keeping a
-  persistent serial link to the Cardputer and exposing 16 tools for AI agents.
+  shared serial link to the Cardputer and exposing 18 tools for AI agents.
 - `tools/bjorn_neural_bridge.py` — Pure-stdlib Pi Zero W synthesis daemon for
   Bjorn (`http://172.20.2.1:8001`). Auto-selects direct USB-OTG (`/dev/ttyACM0`,
   `termios` raw with `HUPCL` cleared) or reverse-SSH TCP bridge
@@ -78,12 +78,13 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
 ## Verified on device (M5Stack Cardputer v1.0 on `COM3`)
 
 - Compiled cleanly (`esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=min_spiffs,FlashSize=8M,PSRAM=disabled`,
-  `1,783,183` bytes / 90% program storage, `84,652` bytes / 25% dynamic RAM).
-- Flashed via `tools/flash_cardputer.sh` and verified live:
+  `1,793,659` bytes / 91% program storage, `86,804` bytes / 26% dynamic RAM).
+- An earlier, smaller build (`1,783,183` bytes) was flashed via
+  `tools/flash_cardputer.sh` and verified live:
   - Zero-reset `ping` (`~880 ms` round-trip without rebooting; continuous `uptime_ms`).
   - `status` reporting `NEURAL MARAUDER`, `v1.21.2-NM1`, `battery_pct: 100`,
     `sd_ready: true`, `hud_active: true`.
   - `protocolinfo`, `ls / --json`, `watchlist` CRUD, `audio beep`, `hud on`.
   - `profile run ble` (5 s capture -> 15 live BLE devices + `/ble/ble_0.jsonl`
     written on SD) -> `maractl.py sync --ingest` -> `marauder_ingest.py summary`.
-- All 35 Python unit tests (`test_neural_marauder.py` + upstream suites) passing.
+- All 131 Python host tests (`tools/test_*.py`) passing; these run without the device.
