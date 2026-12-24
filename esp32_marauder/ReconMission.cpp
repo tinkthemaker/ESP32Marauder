@@ -504,12 +504,15 @@ void ReconMission::writeManifest(bool complete) {
     #endif
     const String capture = active_mode == ReconMode::WIFI_RECON
                              ? buffer_obj.getFileName() : "";
+    const uint32_t epoch = NeuralCore::epochNow();
+    const uint32_t start_epoch = epoch ? epoch - (millis() - started_at) / 1000UL : 0;
     manifest.printf(
-      "{\"schema\":1,\"state\":\"%s\",\"mode\":\"%s\",\"start_ms\":%lu,"
+      "{\"schema\":1,\"start_epoch\":%lu,\"state\":\"%s\",\"mode\":\"%s\",\"start_ms\":%lu,"
       "\"duration_ms\":%lu,\"ap\":%lu,\"station\":%lu,\"ble\":%lu,\"ibeacon\":%lu,"
       "\"probe\":%lu,\"repeat\":%lu,\"deauth\":%lu,\"dropped\":%u,\"gps_fix\":%s,"
       "\"observations\":\"obs.rlog\",\"probes\":\"probes.rlog\","
       "\"relationships\":\"relations.rlog\",\"capture\":\"%s\"}\n",
+      static_cast<unsigned long>(start_epoch),
       complete ? "complete" : "active",
       active_mode == ReconMode::WIFI_RECON ? "wifi" : "ble",
       static_cast<unsigned long>(started_at),

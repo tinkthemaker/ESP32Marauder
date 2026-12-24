@@ -16,6 +16,7 @@ STUBS = r"""
 #include <string>
 #include <vector>
 #include <cstdio>
+#include <sys/time.h>
 
 bool fail_allocations = false;
 void* test_malloc(size_t size) {
@@ -32,7 +33,6 @@ int lock_depth = 0;
 #define portEXIT_CRITICAL(mux) (--lock_depth)
 using String = std::string;
 String text02;
-uint32_t micros() { return 1000; }
 struct wifi_promiscuous_pkt_t {};
 std::vector<uint8_t> disk;
 std::vector<uint8_t> uart;

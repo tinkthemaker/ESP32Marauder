@@ -307,6 +307,9 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_STATUS_CMD);
     Serial.println(HELP_STREAM_CMD);
     Serial.println(HELP_BLELOG_CMD);
+    Serial.println(HELP_ALERTS_CMD);
+    Serial.println(HELP_CLOCK_CMD);
+    Serial.println(HELP_SAY_CMD);
     Serial.println(HELP_PROFILE_CMD);
     Serial.println(HELP_MISSION_CMD);
     Serial.println(HELP_WATCHLIST_CMD);
@@ -411,7 +414,8 @@ void CommandLine::runCommand(String input) {
       delay(100);
     }
 
-    neural_obj.stopMission(false);
+    // A mission stops its own scan between steps; that must not end the mission.
+    if (!neural_obj.isMissionStepping()) neural_obj.stopMission();
     wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
     recon_obj.stop();
 
@@ -942,7 +946,7 @@ void CommandLine::runCommand(String input) {
           "\"spiffs-restore\",\"sd-stream\",\"sd-write\",\"sd-mgmt\","
           "\"autorun\",\"ping\",\"status\",\"ls-json\",\"list-json\","
           "\"ndjson-stream\",\"ble-jsonl\",\"profiles\",\"missions\","
-          "\"watchlist\",\"audio\",\"ir\",\"agent-hud\",\"bjorn-hud\",\"battery\",\"neopixel\"],"
+          "\"watchlist\",\"alerts\",\"clock\",\"say\",\"audio\",\"ir\",\"agent-hud\",\"bjorn-hud\",\"battery\",\"neopixel\"],"
           "\"backupPath\":\"/spiffs\"}\n",
           tx_field.c_str(), version_number.c_str()
         );
@@ -1203,6 +1207,25 @@ void CommandLine::runCommand(String input) {
     Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"stream\",\"status\":\"success\",\"enabled\":%s}\n",
                   neural_obj.isStreamJson() ? "true" : "false");
   }
+  else if (cmd_args.get(0) == ALERTS_CMD) {
+    Serial.println("@MARAUDER:{\"protocol\":1,\"command\":\"alerts\",\"status\":\"success\",\"items\":" +
+                   neural_obj.alertsJson() + "}");
+  }
+  else if (cmd_args.get(0) == CLOCK_CMD) {
+    if (cmd_args.size() > 1 && !NeuralCore::setEpoch(strtoul(cmd_args.get(1).c_str(), nullptr, 10))) {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"clock\",\"status\":\"error\",\"code\":\"INVALID_ARG\"}"));
+      return;
+    }
+    Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"clock\",\"status\":\"success\",\"epoch\":%lu}\n",
+                  (unsigned long)NeuralCore::epochNow());
+  }
+  else if (cmd_args.get(0) == SAY_CMD) {
+    // The rest of the line as typed, so quotes and spacing survive
+    String text = input.substring(strlen(SAY_CMD));
+    text.trim();
+    neural_obj.showMessage(text);
+    Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"say\",\"status\":\"success\"}"));
+  }
   else if (cmd_args.get(0) == BLELOG_CMD) {
     String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
     act.toLowerCase();
@@ -1230,10 +1253,11 @@ void CommandLine::runCommand(String input) {
     String act = cmd_args.size() > 1 ? cmd_args.get(1) : "list";
     act.toLowerCase();
     if (act == "list") {
-      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"profiles\":[\"probe\",\"ble\",\"watchdog\",\"wardrive\",\"stealth\"]}"));
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"profiles\":[\"probe\",\"ble\",\"watchdog\",\"wardrive\",\"stealth\",\"patrol\"]}"));
     } else if (act == "run" && cmd_args.size() >= 3) {
       String pname = cmd_args.get(2);
       if (neural_obj.runProfile(pname)) {
+        if (neural_obj.isMissionStepping()) return; // A mission step, not a request
         Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"active\":\"%s\"}\n",
                       NeuralCore::escapeJson(pname).c_str());
       } else {
@@ -1256,7 +1280,7 @@ void CommandLine::runCommand(String input) {
         Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"mission\",\"status\":\"error\",\"code\":\"INVALID_OR_LOW_SD\"}"));
       }
     } else if (act == "stop") {
-      neural_obj.stopMission(false);
+      neural_obj.stopMission();
       if (wifi_scan_obj.scanning()) {
         wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
         recon_obj.stop();
