@@ -1,0 +1,32 @@
+[Unit]
+Description=E-paper status screen for the Pi hub
+# Only a reader: the hub starts, stops and works without this service
+After=neural-hub.service
+ConditionPathExists=/dev/spidev0.0
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=spi gpio
+WorkingDirectory=/opt/neural-hub
+ExecStart=/usr/bin/python3 -B -m neural_hub.display
+Restart=on-failure
+RestartSec=60
+Nice=10
+
+# The pin library keeps a small file in this folder
+RuntimeDirectory=neural-hub-display
+Environment=LG_WD=/run/neural-hub-display PYTHONUNBUFFERED=1
+
+DevicePolicy=closed
+DeviceAllow=/dev/spidev0.0 rw
+DeviceAllow=/dev/gpiochip0 rw
+PrivateNetwork=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+MemoryMax=80M
+
+[Install]
+WantedBy=multi-user.target

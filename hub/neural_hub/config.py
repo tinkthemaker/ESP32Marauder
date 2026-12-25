@@ -21,6 +21,7 @@ class Config:
     effort: str = field(default_factory=lambda: _env("EFFORT", "").strip())
     device: str = field(default_factory=lambda: _env("DEVICE", "auto"))
     database: str = field(default_factory=lambda: _env("DB", str(Path.home() / ".neural-hub" / "hub.db")))
+    display: str = field(default_factory=lambda: _env("DISPLAY", "off").strip().lower() or "off")
     key_file: str = field(default_factory=lambda: _env("KEY_FILE", ""))
 
     def __post_init__(self) -> None:

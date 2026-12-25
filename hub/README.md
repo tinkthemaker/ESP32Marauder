@@ -32,7 +32,7 @@ it scans the Wi-Fi network the computer is on, once you've recorded it with `/mi
 2. Make a key for this Pi alone, with a spend limit: a workspace in the Claude
    Console, or a key with a **Key limit** on OpenRouter.
 3. Copy this repository to the Pi and run `sudo bash hub/deploy/install.sh`. It asks
-   which service to use, and for its key.
+   which service to use, for its key, and whether the e-paper screen is fitted.
 4. Connect the Cardputer to the Pi's USB port (the one not marked PWR) with a
    micro-USB OTG adapter.
 
@@ -73,6 +73,27 @@ On OpenRouter:
   OpenRouter settings and choose a model that allows it. Claude Opus 5.6 needs 30 days.
 - A question that Claude refuses isn't retried on another model, as it is directly.
 
+## E-paper status screen (optional)
+
+A Waveshare 2.13 inch e-Paper HAT marked **V2** on the back can show the network and
+its permission, a running check, how many findings need fixing, and when the
+Cardputer needs your OK. Fit it with the Pi switched off.
+
+Set `NEURAL_HUB_DISPLAY` to `waveshare-2.13-v2` or `off` in
+`/etc/neural-hub/settings.env`, then run `install.sh` again. It turns on SPI, the
+screen's connection, if it isn't on yet, and says when a restart is needed.
+
+- The screen is a separate service that only reads a status file. If it's missing or
+  broken, the hub carries on.
+- It refreshes after a change of state, otherwise at most every 3 minutes and at least
+  once a day, as Waveshare advises. The time in the corner is when it was drawn.
+- After `sudo poweroff` it says **Safe to unplug** once the disks can't be written any
+  more. Pulling the plug without that leaves the last picture on the screen.
+- Anyone nearby can read it. It shows the network's name and counts, with no addresses,
+  device names or details of findings.
+
+To see why it's blank: `journalctl -u neural-hub-display`.
+
 ## What it will and won't do
 
 - A network is checked only if it has a permission record. Someone else's needs who
@@ -97,7 +118,7 @@ permission would then last longer than intended, so check the date on the visit 
 Environment variables, or lines in `settings.env` on the Pi: `NEURAL_HUB_PROVIDER`
 (`claude`), `NEURAL_HUB_MODEL` (Claude Opus 5.6; Anthropic keeps its requests for 30
 days), `NEURAL_HUB_EFFORT` (`medium` on Claude), `NEURAL_HUB_DEVICE`
-(`auto`), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
+(`auto`), `NEURAL_HUB_DISPLAY` (`off`), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
 
 ## Tests
 
@@ -106,4 +127,4 @@ cd hub && python -m unittest discover -s tests -t .
 ```
 
 The real-nmap test builds a private network from Linux namespaces. It needs root and
-is skipped without it.
+is skipped without it. The screen's drawing tests need Pillow.

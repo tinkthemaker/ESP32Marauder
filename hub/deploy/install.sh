@@ -27,6 +27,8 @@ if [ ! -f "$settings" ]; then
   case "${provider:-claude}" in claude|openrouter) ;; *) echo "Type claude or openrouter." >&2; exit 1;; esac
   install -m 600 "$here/deploy/settings.env" "$settings"
   sed -i "s/^NEURAL_HUB_PROVIDER=.*/NEURAL_HUB_PROVIDER=${provider:-claude}/" "$settings"
+  read -rp "Is a Waveshare 2.13 inch V2 e-paper screen fitted? [y/N] " screen
+  case "$screen" in y|Y|yes) sed -i "s/^NEURAL_HUB_DISPLAY=.*/NEURAL_HUB_DISPLAY=waveshare-2.13-v2/" "$settings";; esac
 fi
 
 # Each service has its own key file. The unused one stays empty.
@@ -44,4 +46,31 @@ install -m 644 "$here/deploy/neural-hub.service" /etc/systemd/system/neural-hub.
 systemctl daemon-reload
 systemctl enable neural-hub
 systemctl restart neural-hub
+
+# The screen is a separate service, so nothing here can stop the hub from running
+last_picture=/usr/lib/systemd/system-shutdown/neural-hub-display
+if grep -Eq '^NEURAL_HUB_DISPLAY="?waveshare-2.13-v2"?[[:space:]]*$' "$settings"; then
+  if apt-get install -y --no-install-recommends python3-pil python3-spidev python3-lgpio fonts-dejavu-core; then
+    # SPI is the connection to the screen. It may be on already
+    if [ ! -e /dev/spidev0.0 ] && command -v raspi-config >/dev/null; then raspi-config nonint do_spi 0 || true; fi
+    install -m 644 "$here/deploy/neural-hub-display.service" /etc/systemd/system/
+    install -D -m 755 "$here/deploy/display-shutdown.sh" "$last_picture"
+    systemctl daemon-reload
+    systemctl enable neural-hub-display
+    systemctl restart neural-hub-display || true
+    if [ -e /dev/spidev0.0 ]; then
+      echo "The e-paper screen is on. Its first picture takes about half a minute."
+    else
+      echo "The e-paper screen starts after a restart: sudo reboot. If it stays blank, turn on SPI in raspi-config."
+    fi
+  else
+    echo "The screen's packages didn't install, so the screen stays off. The hub is running." >&2
+  fi
+elif [ -e /etc/systemd/system/neural-hub-display.service ]; then
+  systemctl disable --now neural-hub-display || true
+  (cd /opt/neural-hub && LG_WD=/run timeout 40 /usr/bin/python3 -B -m neural_hub.display --clear) || true
+  rm -f /etc/systemd/system/neural-hub-display.service "$last_picture"
+  systemctl daemon-reload
+fi
+
 systemctl --no-pager status neural-hub

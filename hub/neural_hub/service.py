@@ -45,6 +45,11 @@ class Service:
         self._approval: tuple[int, queue.Queue] | None = None
         self._approval_number = 0
         self._last_shown = 0
+        self.last_step = ""
+
+    @property
+    def waiting_for_approval(self) -> bool:
+        return self._approval is not None
 
     def start(self) -> None:
         for name, target in (("quick", self._run_quick), ("jobs", self._run_jobs)):
@@ -186,6 +191,7 @@ class Service:
     # Jobs
 
     def _progress(self, text: str) -> None:
+        self.last_step = text
         self.send("step", text=text)
 
     def _approve(self, title: str, lines: list[str], why: str) -> bool:

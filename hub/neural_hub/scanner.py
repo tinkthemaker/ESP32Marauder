@@ -95,6 +95,10 @@ class Scanner:
         self._recheck_s = recheck_s
         self._busy = threading.Lock()
 
+    @property
+    def running(self) -> bool:
+        return self._busy.locked()
+
     def permitted(self, record_id: int, profile: str) -> tuple[NetworkRecord, Targets]:
         """Reads the record again every time, so closing it stops a running scan."""
         record, current = self.store.network(record_id), self.network()

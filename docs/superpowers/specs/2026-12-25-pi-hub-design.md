@@ -33,6 +33,8 @@ against each other in a simulator. Nothing is flashed.
 - The model comes from Claude directly or through OpenRouter, set on the Pi. Both use
   the same message format and the same code after the reply, so these rules don't
   depend on the service or the model.
+- The optional e-paper screen is a separate service that reads a status file. It can't
+  ask the hub for anything, and the hub doesn't depend on it.
 - The hub opens no network port. The API key is a file only the service can read.
 
 ## Approaches considered
@@ -49,5 +51,4 @@ that start on the Cardputer, and its web API accepts commands without a password
 
 ## Later steps
 
-Joining Wi-Fi from the Cardputer, safe shutdown, nightly checks, an optional e-ink
-status screen, a phone page.
+Joining Wi-Fi from the Cardputer, safe shutdown, nightly checks, a phone page.

@@ -9,6 +9,7 @@ import os
 import signal
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from .brain import make_client
@@ -17,6 +18,7 @@ from .link import Link
 from .permission import PROFILES
 from .scanner import Scanner
 from .service import Service
+from .status import StatusFile
 from .store import Store
 
 HELP = """Type a question, or:
@@ -117,6 +119,8 @@ def main() -> None:
         link.on_message, link.on_connect = service.handle, service.greet
     service.start()
     link.start()
+    if config.display != "off" and "RUNTIME_DIRECTORY" in os.environ:  # systemd makes the folder
+        StatusFile(Path(os.environ["RUNTIME_DIRECTORY"]) / "status.json", service).start()
     try:
         if console:
             console.service, console.key = service, service.key
