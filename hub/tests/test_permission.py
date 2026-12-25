@@ -108,6 +108,7 @@ class NetinfoTests(unittest.TestCase):
 class StoreTests(unittest.TestCase):
     def test_saving_again_replaces_permission_and_keeps_history(self):
         store = Store(":memory:")
+        self.addCleanup(store.close)
         first = store.add_network(visit())
         scan = store.start_scan(first.id, "devices", "192.168.1.0/24", ())
         store.end_scan(scan, "complete")

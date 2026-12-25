@@ -54,6 +54,7 @@ class FakeNmap:
 class ScannerTests(unittest.TestCase):
     def setUp(self):
         self.store = Store(":memory:")
+        self.addCleanup(self.store.close)
         self.here, self.time = HOME, NOW
         self.record = self.store.add_network(visit(exclude=("192.168.1.9",)))
 
