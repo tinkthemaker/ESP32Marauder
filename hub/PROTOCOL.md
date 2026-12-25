@@ -1,7 +1,7 @@
 # Hub messages between the Pi and the Cardputer
 
-What the Ask firmware has to implement. `neural_hub/simulator.py` is a working
-model of the Cardputer's side.
+The Cardputer's side is `esp32_marauder/AskScreen.cpp`, and `neural_hub/simulator.py`
+is a small model of it for the hub's tests.
 
 Both directions use the existing 115200 8N1 USB serial port and framing.
 
@@ -46,6 +46,9 @@ its number changes or a part is missing. Answer every line, once it's stored:
 ```
 @MARAUDER:{"protocol":1,"command":"hub","status":"success"}
 ```
+
+A line it can't store gets `"status":"error"` with a `code`: `OUT_OF_ORDER`,
+`INVALID_ARG`, `NO_MEMORY` or `ARGS_REQUIRED`.
 
 The Pi waits up to 3 seconds for that before it gives up. The longest message is
 6,000 Base64 characters. All text is plain ASCII.

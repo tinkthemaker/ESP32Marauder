@@ -42,6 +42,9 @@ https://www.online-utility.org/image/convert/to/XBM
 #include "CommandLine.h"
 #include "ReconMission.h"
 #include "NeuralCore.h"
+#ifdef MARAUDER_CARDPUTER
+  #include "AskScreen.h"
+#endif
 #if defined(HAS_CSI_MOTION)
   #include "CsiMotionMonitor.h"
 #endif
@@ -512,6 +515,9 @@ void setup()
   
   cli_obj.RunSetup();
   neural_obj.RunSetup();
+  #ifdef MARAUDER_CARDPUTER
+    ask_obj.RunSetup();
+  #endif
 
   String autorun_cmd = settings_obj.loadSetting<String>("AutorunCmd");
   if (autorun_cmd.length() > 0) {
@@ -596,6 +602,9 @@ void loop()
   #endif
 
   neural_obj.main(currentTime);
+  #ifdef MARAUDER_CARDPUTER
+    ask_obj.main(currentTime);
+  #endif
 
   #ifdef MARAUDER_POOM
     display_obj.tft.display();

@@ -50,6 +50,7 @@ struct Row {
   bool selected;
   bool disabled;
   bool submenu;
+  uint16_t note_color;  // 0 = same as the label
 };
 constexpr uint8_t kRowChars = 35;
 void listRow(TFT_eSPI& tft, uint8_t row, const Row& item);
@@ -57,6 +58,14 @@ void listScrollbar(TFT_eSPI& tft, uint16_t top, uint16_t count, uint16_t color);
 void listHint(TFT_eSPI& tft, const char* text, bool alert);
 
 void help(TFT_eSPI& tft);
+
+// Plain pages: a cleared screen with a header, then one line at a time
+enum class Tone : uint8_t { Strong, Normal, Dim, Good };
+constexpr uint8_t kLineChars = 38;
+void page(TFT_eSPI& tft, const char* title, int battery);
+void textLine(TFT_eSPI& tft, int16_t y, const char* text, Tone tone);
+void stepLine(TFT_eSPI& tft, uint8_t row, const char* text, bool done);
+void inputBox(TFT_eSPI& tft, const char* text, bool active);  // Shows the end of a long text
 
 struct TextEntry {
   const char* title;

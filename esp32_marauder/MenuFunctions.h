@@ -419,7 +419,6 @@ class MenuFunctions
       uint16_t rowCount(const Menu* menu) const;
       bool isPickList(const Menu* menu) const;
       bool menuOnScreen() const;
-      int batteryPercent() const;
       void drawMenu();
       void drawMenuRow(uint16_t row, uint16_t label_offset = 0);
       void drawMenuRows();
@@ -520,6 +519,8 @@ class MenuFunctions
       void goHome();
       void repaint();
       bool isHelpOpen() const { return help_open; }
+      void openFromAsk(const CardputerMenu::Item& item);
+      int batteryPercent() const;
     #endif
 };
 

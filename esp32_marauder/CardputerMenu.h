@@ -52,6 +52,7 @@ enum class Action : uint8_t {
   Section,  // Open another section
   Profile,  // Start a monitor profile (tool = its name)
   Tool,     // Run the entry called `tool` from the menu `source`
+  PiCheck,  // Open the network check, which runs on the Pi
   Back      // Do nothing and go back
 };
 
@@ -92,6 +93,7 @@ enum class Key : uint8_t {
   Screen,
   AutoStart,
   Help,
+  Ask,
   Other,
   Digit1  // Digits 1-9 follow in order. Keep last.
 };

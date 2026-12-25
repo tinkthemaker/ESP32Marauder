@@ -2,6 +2,7 @@
 
 #ifdef MARAUDER_CARDPUTER
 
+#include "AskScreen.h"
 #include "CommandLine.h"
 #include "CsiMotionMonitor.h"
 #include "MenuMarquee.h"
@@ -157,6 +158,9 @@ void MenuFunctions::openItem(const Item& item) {
     case Action::Tool:
       this->runTool(item);
       break;
+    case Action::PiCheck:
+      ask_obj.openNetworkCheck();
+      break;
     case Action::Back:
       this->goBack();
       break;
@@ -252,6 +256,10 @@ void MenuFunctions::currentHomeStatus(CardputerUI::HomeStatus& status) {
   if (has_notice && alert) {
     status.tone = CardputerUI::HomeStatus::Alert;
     strlcpy(status.left, notice, sizeof(status.left));
+  } else if (ask_obj.notice()) {
+    status.tone = CardputerUI::HomeStatus::Running;
+    strlcpy(status.left, ask_obj.notice(), sizeof(status.left));
+    strlcpy(status.right, "Space view", sizeof(status.right));
   } else if (has_toast || has_notice) {
     strlcpy(status.left, has_toast ? toast_text : notice, sizeof(status.left));
   } else if (neural_obj.isProfileRunning()) {
@@ -276,6 +284,10 @@ void MenuFunctions::currentHint(char* text, size_t size, bool& alert) {
     return;
   }
   if (has_notice) return;
+  if (ask_obj.notice()) {
+    snprintf(text, size, "%s. Space to view", ask_obj.notice());
+    return;
+  }
   const int section = this->sectionOf(current_menu);
   if (section < 0) return;
   const Item* item = CardputerMenu::itemAt(static_cast<Section>(section), current_menu->selected);
@@ -354,7 +366,8 @@ void MenuFunctions::drawMenuRows() {
 
 void MenuFunctions::drawMenu() {
   using CardputerUI::Chip;
-  static const Chip home_chips[] = {{CP_LEFT CP_UP CP_DOWN CP_RIGHT, "Move"}, {"Enter", "Open"}, {"?", "Help"}};
+  static const Chip home_chips[] = {{CP_LEFT CP_UP CP_DOWN CP_RIGHT, "Move"}, {"Enter", "Open"},
+                                    {"?", "Help"}, {"Space", "Ask"}};
   static const Chip list_chips[] = {{"Enter", "Open"}, {"Del", "Back"}, {"H", "Home"}, {"?", "Help"}};
   static const Chip monitor_chips[] = {{"Enter", "Start"}, {"Del", "Back"}, {"A", "Auto-start"}};
 
@@ -363,6 +376,7 @@ void MenuFunctions::drawMenu() {
     CardputerUI::help(tft);
     return;
   }
+  if (ask_obj.isOpen()) return;
   if (neural_obj.isHudActive()) return; // Drawn when the running screen closes
   if (current_menu == &miniKbMenu) return; // typeText() draws that page
 
@@ -374,7 +388,7 @@ void MenuFunctions::drawMenu() {
     for (uint8_t i = 0; i < CardputerMenu::kHomeTiles; ++i)
       CardputerUI::homeTile(tft, i, CardputerMenu::itemAt(Section::Home, i)->label,
                             i == current_menu->selected);
-    CardputerUI::footer(tft, home_chips, 3);
+    CardputerUI::footer(tft, home_chips, 4);
   } else if (this->rowCount(current_menu) > 0) {
     this->drawMenuRows();
     if (this->atSection(Section::Monitor)) CardputerUI::footer(tft, monitor_chips, 3);
@@ -393,7 +407,8 @@ void MenuFunctions::drawMenu() {
 
 // Keeps the header, status line and long names up to date.
 void MenuFunctions::refreshMenuScreen(uint32_t now, bool force) {
-  if (!current_menu || help_open || !this->menuOnScreen() || neural_obj.isHudActive()) return;
+  if (!current_menu || help_open || !this->menuOnScreen() || neural_obj.isHudActive() ||
+      ask_obj.isOpen()) return;
   const bool list = this->rowCount(current_menu) > 0;
 
   if (list && marquee_menu == current_menu && marquee_selected == current_menu->selected &&
@@ -437,8 +452,18 @@ void MenuFunctions::refreshMenuScreen(uint32_t now, bool force) {
 
 // Redraws whatever is showing, after something else drew over it.
 void MenuFunctions::repaint() {
-  if (!help_open && neural_obj.isHudActive()) neural_obj.renderHud(true);
+  if (ask_obj.isOpen()) ask_obj.draw();
+  else if (!help_open && neural_obj.isHudActive()) neural_obj.renderHud(true);
   else this->drawMenu();
+}
+
+// Opens an entry the way a person would, so Back and the section stay right.
+void MenuFunctions::openFromAsk(const Item& item) {
+  this->changeMenu(this->sectionMenu(item.section), true);
+  for (uint8_t i = 0; i < CardputerMenu::itemCount(item.section); ++i)
+    if (CardputerMenu::itemAt(item.section, i) == &item) current_menu->selected = i;
+  this->drawMenu();
+  this->openItem(item);
 }
 
 // --- Keys -----------------------------------------------------------------
@@ -615,6 +640,9 @@ void MenuFunctions::handleMenuKey(Key key) {
       help_open = true;
       this->repaint();
       break;
+    case Key::Ask:
+      ask_obj.open();
+      break;
     case Key::Home:
       if (!home) this->goHome();
       else if (neural_obj.hasLiveView()) neural_obj.openLiveView();
@@ -682,6 +710,10 @@ void MenuFunctions::handleToolKey(Key key) {
     case Key::Home:
       this->stopTool();
       this->goHome();
+      break;
+    case Key::Ask:
+      this->stopTool();
+      ask_obj.open();
       break;
     case Key::Mute: neural_obj.toggleMute(); break;
     case Key::Screen: neural_obj.blankScreen(); break;

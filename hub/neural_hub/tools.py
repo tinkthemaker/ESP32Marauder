@@ -249,7 +249,7 @@ class Toolbox:
         _, where = self.scanner.permitted(record.id, profile)
         title, detail = CHECKS[profile]
         owner = "Your network" if record.mine else f"Allowed by {for_screen(record.granted_by)}"
-        self._ask(title, [f"{for_screen(record.label)} {where.cidr}", owner, detail], why)
+        self._ask(title, [f'On "{for_screen(record.label)}" {where.cidr}', owner, detail], why)
         scan_id = self.scanner.run(record.id, profile, self.progress, self.cancel)
         self.after_check(scan_id)
         scan = self.store.scan(scan_id)

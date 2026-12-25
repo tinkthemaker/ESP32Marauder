@@ -6,7 +6,7 @@ questions through Claude, runs network checks you approve, and keeps the history
 **Status:** tested on a PC against a simulated Cardputer, a local stand-in for
 Claude, and real nmap on a private test network. It hasn't run on a Pi, with a
 real Cardputer or against the real Claude and vulners.com services yet. The
-Cardputer's Ask screen doesn't exist yet: see [PROTOCOL.md](PROTOCOL.md).
+Cardputer needs firmware with the Ask screen (`Space` opens it).
 
 ## Try it without a Pi
 
@@ -33,7 +33,7 @@ it scans the Wi-Fi network the computer is on, once you've recorded it with `/mi
 4. Connect the Cardputer to the Pi's USB port (the one not marked PWR) with a
    micro-USB OTG adapter.
 
-Until the Cardputer has its Ask screen, use a terminal over SSH as the screen:
+To use a terminal over SSH as the screen instead of the Cardputer:
 
 ```bash
 sudo systemctl stop neural-hub

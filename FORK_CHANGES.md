@@ -45,6 +45,10 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
   `?`, and a typing page that reads the keyboard. Sections launch the shared
   Marauder tools by name, so upstream tools stay where they are.
   `tools/test_cardputer_menu.py` fails when a shared tool has no place in them.
+- **Ask screen** (`AskScreen.*`, `CardputerAsk.*`, original Cardputer only): `Space`
+  opens a typing page that finds tools by name and, with the Pi in `hub/` plugged in,
+  asks Claude. It also shows approvals, the network permission form and check results.
+  `tools/test_cardputer_ask.py` fails when it and `hub/PROTOCOL.md` drift apart.
 - **Running screen (Agent HUD)**: What is running, time left, AP/client/probe/BLE
   counts, last alert, SD and sound. Opens when a profile or mission starts.
 

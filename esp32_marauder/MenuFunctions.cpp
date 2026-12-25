@@ -1,5 +1,6 @@
 #include "MenuFunctions.h"
 #include "NeuralCore.h"
+#include "AskScreen.h"
 #include "MenuMarquee.h"
 #include "CommandLine.h"
 #include "OwnedListLifecycle.h"
@@ -286,6 +287,10 @@ void MenuFunctions::main(uint32_t currentTime)
   #ifdef MARAUDER_CARDPUTER
     CardputerMenu::Key key = this->readKey(currentTime);
     if (neural_obj.handleBlankedKey(key)) return;
+    if (ask_obj.isOpen()) {
+      ask_obj.handleKey(key, marauder_keyboard.keyList(), currentTime);
+      return;
+    }
     if (help_open) {
       if (key != CardputerMenu::Key::None) {
         help_open = false;
@@ -297,6 +302,8 @@ void MenuFunctions::main(uint32_t currentTime)
       if (key == CardputerMenu::Key::Help) {
         help_open = true;
         this->repaint();
+      } else if (key == CardputerMenu::Key::Ask) {
+        ask_obj.open();
       } else {
         neural_obj.handleHudKey(key);
       }

@@ -25,6 +25,7 @@
   #include "Display.h"
   #include "MenuFunctions.h"
   #include "Keyboard.h"
+  #include "AskScreen.h"
 #endif
 
 #include "SPIFFS.h"
@@ -1077,7 +1078,7 @@ bool NeuralCore::isProfileRunning() const {
 
 bool NeuralCore::ownsScreen() const {
   #ifdef MARAUDER_CARDPUTER
-    return hud_active || isProfileRunning();
+    return hud_active || ask_obj.isOpen() || isProfileRunning();
   #else
     return hud_active;
   #endif
@@ -1108,6 +1109,8 @@ void NeuralCore::trackRunState(uint32_t currentTime) {
   } else if (scan_mode != last_scan_mode && ownsScreen()) {
     menu_function_obj.repaint();
   }
+  // Ask stays on top, so put it back after anything that drew on the screen
+  if ((running != was_running || scan_mode != last_scan_mode) && ask_obj.isOpen()) ask_obj.draw();
   was_running = running;
   last_scan_mode = scan_mode;
 }
@@ -1336,7 +1339,7 @@ String NeuralCore::bjornStatusJson() const {
 
 void NeuralCore::renderHud(bool force) {
   #if defined(HAS_SCREEN) && defined(MARAUDER_CARDPUTER)
-    if (!hud_active || backlight_blanked || menu_function_obj.isHelpOpen()) return;
+    if (!hud_active || backlight_blanked || menu_function_obj.isHelpOpen() || ask_obj.isOpen()) return;
     auto& tft = display_obj.tft;
 
     tft.setFreeFont(NULL);

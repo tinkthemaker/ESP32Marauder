@@ -86,7 +86,7 @@ class ServiceTests(unittest.TestCase):
         self.device.press("ask", text="who is on my network?")
         prompt = self.device.wait("approve")
         self.assertEqual(prompt["title"], "Find devices")
-        self.assertEqual(prompt["lines"][:2], ["HomeNet 192.168.1.0/24", "Your network"])
+        self.assertEqual(prompt["lines"][:2], ['On "HomeNet" 192.168.1.0/24', "Your network"])
         time.sleep(0.2)
         self.assertEqual(self.nmap.calls, [])
         self.device.press("approve", id=prompt["id"])
