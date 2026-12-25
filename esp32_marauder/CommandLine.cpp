@@ -261,7 +261,7 @@ void CommandLine::startScanFromCLI(int scan_mode, uint16_t color, const char* sc
   Serial.print(F(". Stop with "));
   Serial.println(STOPSCAN_CMD);
   #ifdef HAS_SCREEN
-    if (!neural_obj.isHudActive()) {
+    if (!neural_obj.ownsScreen()) {
       display_obj.clearScreen();
       menu_function_obj.drawStatusBar();
     }
@@ -430,7 +430,7 @@ void CommandLine::runCommand(String input) {
     #ifdef HAS_SCREEN
       if (neural_obj.isHudActive()) {
         neural_obj.renderHud(true);
-      } else {
+      } else if (!neural_obj.ownsScreen()) {
         display_obj.init();
         menu_function_obj.changeMenu(menu_function_obj.current_menu);
       }

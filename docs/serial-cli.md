@@ -47,20 +47,39 @@ fires, asynchronous event lines are emitted with `"event"` in place of `"command
 | `watchlist <list\|add <mac\|ssid> <val>\|rm <idx>\|clear>` | Persisted SPIFFS target alert rules |
 | `audio <beep\|alert\|siren\|chime\|mute\|unmute\|status>` | NS4168 I2S speaker control (`StealthAudio`) |
 | `ir <nec <addr_hex> <cmd_hex>\|raw <freq_hz> <us,...>>` | GPIO44 IR transmitter |
-| `hud <on\|off\|toggle>` | Toggle the 240×135 Tactical Amber Agent HUD |
+| `hud <on\|off\|toggle>` | Show or hide the running screen (240×135 Agent HUD) |
 
-## Agent HUD Hotkeys (Cardputer Keyboard)
+## Cardputer screens and keys
 
-- `1` Probe & Recon Sweep (`profile run probe`)
-- `2` BLE Inventory & Tracker Watch (`profile run ble`)
-- `3` Deauth Watchdog (`profile run watchdog`)
-- `4` Wardrive (`profile run wardrive`)
-- `5` Patrol: loops probe 60 s, BLE 45 s, watchdog 30 s (`profile run patrol`)
-- `A` Start patrol at power-on, on / off (sets `autorun`)
-- `X` or `Enter` Stop active scan / mission
-- `M` Mute / unmute speaker (`StealthAudio`)
-- `B` Blank / wake TFT backlight
-- `H` (or `` ` `` / `Backspace`) Switch between Agent HUD and Marauder menus
+The Cardputer starts on **Home**: six numbered sections (Monitor, Wi-Fi,
+Bluetooth, GPS, Attacks, Device). The bottom line of each menu shows its keys.
+
+| Key | What it does |
+|---|---|
+| Arrows (`;` `.` `,` `/`) | Move. Hold up or down to keep moving |
+| `1`-`9` | Jump straight to an item |
+| `Enter` | Open or start |
+| `Del` or `` ` `` | Back one step |
+| `H` | Home. On Home, the running screen |
+| `X` | Stop what is running |
+| `M` | Mute or unmute (`StealthAudio`) |
+| `B` | Screen off or on |
+| `?` | Show the keys |
+| `A` (in Monitor) | Start Patrol at power-on, on or off (sets `autorun`) |
+
+Monitor holds the field profiles, so Patrol is `1` then `5`:
+
+1. Wi-Fi devices (`profile run probe`)
+2. Bluetooth devices (`profile run ble`)
+3. Deauth alarm (`profile run watchdog`)
+4. Wardrive (`profile run wardrive`), needs a GPS module
+5. Patrol (`profile run patrol`): 60 s, 45 s and 30 s of the first three, looped
+6. Stealth (`profile run stealth`)
+
+A profile or mission opens the running screen when it starts (over USB too, unless
+the `AgentHud` setting is off) and returns to Home when it stops. `H` leaves it
+running and goes to the menus. Tools that draw their own screen, such as Packet
+Monitor, stop when you press `X` or `H`.
 
 ## File Transfer & SD Management
 

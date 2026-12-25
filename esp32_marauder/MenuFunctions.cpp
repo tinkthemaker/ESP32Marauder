@@ -284,8 +284,22 @@ void MenuFunctions::displayMenuButtons() {
 void MenuFunctions::main(uint32_t currentTime)
 {
   #ifdef MARAUDER_CARDPUTER
+    CardputerMenu::Key key = this->readKey(currentTime);
+    if (neural_obj.handleBlankedKey(key)) return;
+    if (help_open) {
+      if (key != CardputerMenu::Key::None) {
+        help_open = false;
+        this->repaint();
+      }
+      return;
+    }
     if (neural_obj.isHudActive()) {
-      neural_obj.handleHudKeys(currentTime);
+      if (key == CardputerMenu::Key::Help) {
+        help_open = true;
+        this->repaint();
+      } else {
+        neural_obj.handleHudKey(key);
+      }
       return;
     }
   #endif
@@ -310,7 +324,7 @@ void MenuFunctions::main(uint32_t currentTime)
     saved_wifi_release_pending = false;
   }
 
-  #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
+  #if defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
     this->updateKeyboard();
   #endif
 
@@ -341,7 +355,15 @@ void MenuFunctions::main(uint32_t currentTime)
       this->initTime = millis();
       if ((wifi_scan_obj.currentScanMode != LV_JOIN_WIFI) &&
           (wifi_scan_obj.currentScanMode != LV_ADD_SSID) && (wifi_scan_obj.currentScanMode != WIFI_PACKET_MONITOR)) // GCOVR_EXCL_LINE -- Packet Monitor owns its full hardware display.
+      #ifdef MARAUDER_CARDPUTER
+        if (!this->menuOnScreen()) { // Menus draw their own header
+          this->updateStatusBar();
+          display_obj.tft.setTextColor(0xFEA0, STATUSBAR_COLOR);
+          display_obj.tft.drawString("X Stop", 142, 0, 1);
+        }
+      #else
         this->updateStatusBar();
+      #endif
 
       // Do channel analyzer stuff
       if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_CHAN_ANALYZER) ||
@@ -363,6 +385,22 @@ void MenuFunctions::main(uint32_t currentTime)
       }
     }
   }
+
+  #ifdef MARAUDER_CARDPUTER
+    if (this->menuOnScreen()) {
+      // Text pages such as Raw GPS data print through the display buffer
+      if (!neural_obj.ownsScreen() && wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF &&
+          wifi_scan_obj.currentScanMode != WIFI_CONNECTED)
+        display_obj.displayBuffer();
+      this->refreshMenuScreen(currentTime);
+      this->handleMenuKey(key);
+      return;
+    }
+    if (key != CardputerMenu::Key::None) {
+      this->handleToolKey(key);
+      return;
+    }
+  #endif
 
   this->updateMenuMarquee(currentTime);
 
@@ -394,6 +432,9 @@ void MenuFunctions::main(uint32_t currentTime)
     #endif
     display_obj.displayBuffer();
 
+  #ifdef MARAUDER_CARDPUTER
+    return; // Keys were handled above
+  #endif
 
   int pre_getTouch = millis();
 
@@ -1214,13 +1255,6 @@ void MenuFunctions::main(uint32_t currentTime)
       #endif
 
       #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
-      #ifdef MARAUDER_CARDPUTER
-      if ((this->isKeyPressed('h') || this->isKeyPressed('H')) &&
-          wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF) {
-        neural_obj.setHudActive(true);
-        return;
-      }
-      #endif
       if (this->isKeyPressed('`') || this->isKeyPressed(KEY_BACKSPACE)
           #ifdef HAS_FACES_KEYBOARD
             || this->isKeyPressed('n') || this->isKeyPressed('N')
@@ -2636,6 +2670,10 @@ void MenuFunctions::RunSetup()
   Serial.println("Changing to main menu...");
 
   // Set the current menu to the mainMenu
+  #ifdef MARAUDER_CARDPUTER
+    this->setupSections();
+  #endif
+
   this->changeMenu(&mainMenu, true);
 
   this->initTime = millis();
@@ -2828,6 +2866,12 @@ void MenuFunctions::buildGeofenceActionMenu(uint8_t slot) {
 //#if (!defined(HAS_ILI9341) && defined(HAS_BUTTONS))
 #ifdef HAS_MINI_KB
   String MenuFunctions::miniKeyboard(Menu * targetMenu, bool do_pass) {
+    #ifdef MARAUDER_CARDPUTER
+      if (do_pass) return this->enterPassword(targetMenu);
+      this->enterNames(targetMenu);
+      return "";
+    #endif
+
     // Prepare a char array and reset temp SSID string
     extern LinkedList<ssid>* ssids;
 
@@ -5641,6 +5685,12 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
         break;
     #endif
 
+    case MenuBuildKind::CARDPUTER_SECTION:
+      #ifdef MARAUDER_CARDPUTER
+        this->buildSection(menu);
+      #endif
+      break;
+
     case MenuBuildKind::EAGER:
       break;
   }
@@ -5889,6 +5939,10 @@ uint16_t MenuFunctions::getColor(uint16_t color) {
 
 // Function to change menu
 void MenuFunctions::changeMenu(Menu* menu, bool simple_change) {
+  #ifdef MARAUDER_CARDPUTER
+    menu = this->resolveMenu(menu);
+    help_open = false;
+  #endif
   if (!menu)
     return;
 
@@ -5917,7 +5971,21 @@ void MenuFunctions::changeMenu(Menu* menu, bool simple_change) {
       previous_menu->buildKind != MenuBuildKind::EAGER)
     lazy_menu_release_pending = previous_menu;
 
-  current_menu->selected = 0;
+  #ifdef MARAUDER_CARDPUTER
+    {
+      // Going back, or redrawing the same menu, keeps the place in it.
+      const uint16_t first = hasBackRow(menu) ? 1 : 0;
+      const uint16_t size = menu->list ? menu->list->size() : 0;
+      if (!keep_selection && previous_menu != menu) menu->selected = first;
+      if (menu->selected < first) menu->selected = first;
+      if (menu->selected >= size) menu->selected = size ? size - 1 : 0;
+      keep_selection = false;
+      const int section = this->sectionOf(menu);
+      if (section >= 0) last_section = static_cast<CardputerMenu::Section>(section);
+    }
+  #else
+    current_menu->selected = 0;
+  #endif
   marquee_menu = nullptr;
   marquee_selected = 0xFFFF;
   marquee_rendered_offset = 0;
@@ -5947,6 +6015,10 @@ void MenuFunctions::buildButtons(Menu *menu, int starting_index, const char* but
     starting_index = 0;
 
   this->menu_start_index = starting_index;
+
+  #ifdef MARAUDER_CARDPUTER
+    return; // Rows are drawn by drawMenu()
+  #endif
 
   uint8_t visible_buttons = min(BUTTON_SCREEN_LIMIT, menu->list->size() - starting_index);
 
@@ -6003,6 +6075,11 @@ void MenuFunctions::buildButtons(Menu *menu, int starting_index, const char* but
 void MenuFunctions::displayCurrentMenu(int start_index)
 {
   //Serial.println(F("Displaying current menu..."));
+  #ifdef MARAUDER_CARDPUTER
+    (void)start_index;
+    this->drawMenu();
+    return;
+  #endif
   marquee_menu = nullptr;
   marquee_selected = 0xFFFF;
   marquee_rendered_offset = 0;
