@@ -40,7 +40,7 @@ INSTRUCTIONS = """Controls a NEURAL MARAUDER Cardputer: a handheld Wi-Fi and Blu
 Typical use:
 - Look around now: marauder_scan, which returns the devices it found.
 - Watch for longer: marauder_run_profile (patrol loops every scan), then check marauder_alerts and marauder_status. It keeps running after you disconnect. Stop it with marauder_stop.
-- Look at history: marauder_stop, marauder_sync until "remaining" is 0, then marauder_query_db.
+- Look at history: marauder_query_db. It reads captures already copied to this computer, so it never interrupts a scan. To add newer ones, run marauder_sync until "remaining" is 0. That needs scanning stopped, so if a patrol, mission or scan is running, ask the user before stopping it.
 
 One scan runs at a time, and SD card tools need scanning stopped (error BUSY).
 
@@ -91,7 +91,9 @@ def _tool_spec(
 TOOLS: list[dict[str, Any]] = [
     _tool_spec(
         "marauder_status",
-        "Get live Cardputer state: battery, SD space, active scan or mission, result counts, alert count.",
+        "Get live Cardputer state: battery, SD space, active scan or mission, result counts, alert count. "
+        "The ap, sta, probe and ble counts are what the current scan has in memory, and restart with each patrol "
+        "step, so they are not patrol totals. deauth and alerts count since power-on.",
         {},
         read_only=True,
     ),
@@ -194,7 +196,7 @@ TOOLS: list[dict[str, Any]] = [
     _tool_spec(
         "marauder_query_db",
         "Query synced captures. summary: totals and most seen. recent: last N hours. "
-        "search: match a MAC, name, vendor or type. A null time means the clock was not set when it was recorded.",
+        "search: match a MAC, name, vendor or type. Lists hold the newest 50; 'totals' counts every match. A null time means the clock was not set when it was recorded.",
         {
             "action": {"type": "string", "enum": ["summary", "recent", "search"]},
             "query": {"type": "string", "description": "For search"},

@@ -215,6 +215,24 @@ class CaptureTests(unittest.TestCase):
             recent = marauder_ingest.db_recent(db, 1)["wifi_probes"]
             self.assertEqual([r["client_mac"] for r in recent], ["02:00:00:00:00:00"])
 
+    def test_search_finds_makers_by_bluetooth_company_and_counts_every_match(self) -> None:
+        now = int(time.time())
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "db.sqlite"
+            log = Path(td) / "ble_0.jsonl"
+            rows = [{"epoch": now + i, "mac": f"C2:00:00:00:00:{i:02X}", "type": "FindMy", "mfg": "0x004C"} for i in range(60)]
+            rows.append({"epoch": now, "mac": "C2:00:00:00:01:00", "type": "BLE", "mfg": "0x0000"})
+            log.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            marauder_ingest.ingest_path(log, db)
+
+            for found in (marauder_ingest.db_search(db, "apple"), marauder_ingest.db_search(db, "FindMy")):
+                self.assertEqual(found["totals"]["ble_devices"], 60)
+                self.assertEqual(len(found["ble_devices"]), marauder_ingest.MAX_ROWS)
+                self.assertEqual({r["vendor"] for r in found["ble_devices"]}, {"Apple"})
+                self.assertEqual(found["ble_devices"][0]["mac"], "C2:00:00:00:00:3B")  # Newest first
+            self.assertEqual(marauder_ingest.db_recent(db, 1)["totals"]["ble_devices"], 61)
+            self.assertEqual(marauder_ingest.db_search(db, "nobody")["totals"]["ble_devices"], 0)
+
     def test_ble_log_uses_epoch_not_uptime(self) -> None:
         now = int(time.time())
         with tempfile.TemporaryDirectory() as td:

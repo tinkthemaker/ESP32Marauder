@@ -89,7 +89,8 @@ def _open_serial_no_reset(port: str, baud: int) -> Any:
         if any(reason in str(exc) for reason in ("PermissionError", "Access is denied", "Resource busy")):
             raise DeviceError(
                 f"{port} is in use or not permitted. Close any other program using the Cardputer "
-                "(serial monitor, maractl, another agent), then try again."
+                "(serial monitor, maractl, another agent), then try again. The Cardputer doesn't need unplugging, "
+                "and a running patrol carries on."
             ) from exc
         raise
     # Keep lines deasserted after open

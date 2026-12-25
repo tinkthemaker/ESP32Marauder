@@ -64,6 +64,16 @@ BUILTIN_OUIS: dict[str, str] = {
     "00:09:BF": "Nintendo", "34:AF:2C": "Nintendo", "98:B6:E9": "Nintendo",
 }
 
+# Bluetooth SIG company identifiers. Phones and trackers randomize their address,
+# so this is often the only sign of who made them.
+BLE_COMPANIES: dict[str, str] = {
+    "0x0006": "Microsoft", "0x004c": "Apple", "0x0075": "Samsung",
+    "0x0087": "Garmin", "0x00e0": "Google", "0x02e5": "Espressif",
+    "0x0fba": "Flipper Devices",
+}
+UNKNOWN_VENDORS = ("", "Unknown", "Randomized (LAA)")
+MAX_ROWS = 50  # Per list in search and recent results
+
 RCN_MAGIC = b"RCN1"
 RCN_RECORD = struct.Struct("<Iii6sbBc")
 PRB_MAGIC = b"PRB1"
@@ -106,6 +116,8 @@ def source_name(path: Path) -> str:
 def readable(row: sqlite3.Row) -> dict[str, Any]:
     """Row as a dict with times as ISO 8601 text; unknown times become None."""
     out = dict(row)
+    if out.get("vendor") in UNKNOWN_VENDORS:
+        out["vendor"] = BLE_COMPANIES.get(str(out.get("mfg_id") or "").lower(), out["vendor"])
     for key in ("first_seen", "last_seen", "seen_at"):
         if key in out:
             ts = wall_time(out[key])
@@ -576,7 +588,7 @@ def db_summary(db_path: Path) -> dict[str, Any]:
     top_ble = [
         readable(r)
         for r in conn.execute(
-            "SELECT mac, name, device_type, vendor, best_rssi, seen_count, last_seen FROM ble_devices ORDER BY seen_count DESC LIMIT 10"
+            "SELECT mac, name, device_type, vendor, mfg_id, best_rssi, seen_count, last_seen FROM ble_devices ORDER BY seen_count DESC LIMIT 10"
         )
     ]
     recent_alerts = [
@@ -597,19 +609,35 @@ def db_summary(db_path: Path) -> dict[str, Any]:
     }
 
 
+def _select(conn: sqlite3.Connection, table: str, columns: str, where: str, order: str, params: tuple) -> tuple[int, list[dict[str, Any]]]:
+    """How many rows match, and the first MAX_ROWS of them."""
+    total = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}", params).fetchone()[0]
+    rows = conn.execute(f"SELECT {columns} FROM {table} WHERE {where} ORDER BY {order} DESC LIMIT {MAX_ROWS}", params)
+    return total, [readable(r) for r in rows]
+
+
 def db_search(db_path: Path, query: str) -> dict[str, Any]:
+    """Newest matches first. totals counts every match, including those past MAX_ROWS."""
     if not db_path.exists():
         return {"exists": False, "query": query}
     like = f"%{query}%"
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    res = {
-        "query": query,
-        "wifi_aps": [readable(r) for r in conn.execute("SELECT * FROM wifi_aps WHERE bssid LIKE ? OR ssid LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like))],
-        "wifi_probes": [readable(r) for r in conn.execute("SELECT * FROM wifi_probes WHERE client_mac LIKE ? OR ssid LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like))],
-        "ble_devices": [readable(r) for r in conn.execute("SELECT * FROM ble_devices WHERE mac LIKE ? OR name LIKE ? OR device_type LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like, like))],
-        "alerts": [readable(r) for r in conn.execute("SELECT * FROM alerts WHERE kind LIKE ? OR detail LIKE ? LIMIT 50", (like, like))],
+    companies = [code for code, name in BLE_COMPANIES.items() if query.lower() in name.lower()]
+    searches = {
+        "wifi_aps": (("bssid", "ssid", "vendor"), "last_seen"),
+        "wifi_probes": (("client_mac", "ssid", "vendor"), "seen_at"),
+        "ble_devices": (("mac", "name", "device_type", "vendor", "mfg_id"), "last_seen"),
+        "alerts": (("kind", "detail"), "seen_at"),
     }
+    res: dict[str, Any] = {"query": query, "totals": {}}
+    for table, (columns, order) in searches.items():
+        where = " OR ".join(f"{column} LIKE ?" for column in columns)
+        params = [like] * len(columns)
+        if table == "ble_devices" and companies:
+            where += f" OR LOWER(mfg_id) IN ({', '.join('?' * len(companies))})"
+            params += companies
+        res["totals"][table], res[table] = _select(conn, table, "*", where, order, tuple(params))
     conn.close()
     return res
 
@@ -620,16 +648,16 @@ def db_recent(db_path: Path, hours: float) -> dict[str, Any]:
         return {"exists": False, "db": str(db_path)}
     since = int(time.time() - hours * 3600)
     queries = {
-        "wifi_aps": "SELECT bssid, ssid, vendor, channel, best_rssi, last_seen FROM wifi_aps WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT 50",
-        "wifi_probes": "SELECT client_mac, vendor, ssid, channel, rssi, seen_at FROM wifi_probes WHERE seen_at >= ? ORDER BY seen_at DESC LIMIT 50",
-        "ble_devices": "SELECT mac, name, device_type, vendor, best_rssi, first_seen, last_seen FROM ble_devices WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT 50",
-        "alerts": "SELECT kind, detail, rssi, channel, seen_at FROM alerts WHERE seen_at >= ? ORDER BY seen_at DESC LIMIT 50",
+        "wifi_aps": ("bssid, ssid, vendor, channel, best_rssi, last_seen", "last_seen"),
+        "wifi_probes": ("client_mac, vendor, ssid, channel, rssi, seen_at", "seen_at"),
+        "ble_devices": ("mac, name, device_type, vendor, mfg_id, best_rssi, first_seen, last_seen", "last_seen"),
+        "alerts": ("kind, detail, rssi, channel, seen_at", "seen_at"),
     }
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    res: dict[str, Any] = {"hours": hours}
-    for table, sql in queries.items():
-        res[table] = [readable(r) for r in conn.execute(sql, (since,))]
+    res: dict[str, Any] = {"hours": hours, "totals": {}}
+    for table, (columns, seen) in queries.items():
+        res["totals"][table], res[table] = _select(conn, table, columns, f"{seen} >= ?", seen, (since,))
     conn.close()
     return res
 
