@@ -16,6 +16,9 @@ rm -rf /opt/neural-hub/neural_hub
 cp -r "$here/neural_hub" /opt/neural-hub/
 [ -d /opt/neural-hub/venv ] || python3 -m venv /opt/neural-hub/venv
 /opt/neural-hub/venv/bin/pip install -r "$here/requirements.txt"
+# A part built for a newer chip installs fine on a Pi Zero, then crashes when it's used
+/opt/neural-hub/venv/bin/python -c 'import anthropic' || {
+  echo "The Claude library doesn't run on this Pi. Nothing was started." >&2; exit 1; }
 
 install -d -m 700 /etc/neural-hub
 settings=/etc/neural-hub/settings.env

@@ -26,8 +26,9 @@ it scans the Wi-Fi network the computer is on, once you've recorded it with `/mi
 
 ## Set up the Pi
 
-1. Write Raspberry Pi OS Lite (32-bit) to an SD card. In the Imager's settings, add
-   your Wi-Fi and turn on SSH.
+1. Write Raspberry Pi OS Lite (32-bit) to an SD card with Raspberry Pi Imager 2 or
+   newer. In its settings, add a user and your 2.4 GHz Wi-Fi, and turn on SSH. The
+   first boot takes several minutes on a Zero.
 2. Make a key for this Pi alone, with a spend limit: a workspace in the Claude
    Console, or a key with a **Key limit** on OpenRouter.
 3. Copy this repository to the Pi and run `sudo bash hub/deploy/install.sh`. It asks
