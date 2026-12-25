@@ -16,6 +16,8 @@ StateDirectoryMode=0700
 Environment=HOME=/var/lib/neural-hub NEURAL_HUB_DB=/var/lib/neural-hub/hub.db PYTHONUNBUFFERED=1
 # systemd reads this as root and shows it only to this service
 LoadCredential=anthropic_api_key:/etc/neural-hub/anthropic_api_key
+LoadCredential=openrouter_api_key:/etc/neural-hub/openrouter_api_key
+EnvironmentFile=-/etc/neural-hub/settings.env
 
 # nmap finds devices with ARP, which needs raw sockets and nothing more
 AmbientCapabilities=CAP_NET_RAW

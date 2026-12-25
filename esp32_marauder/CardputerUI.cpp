@@ -310,7 +310,7 @@ void help(TFT_eSPI& tft) {
     {"Enter", "Open or start"},
     {"Del", "Back one step"},
     {"H", "Home, or the running screen"},
-    {"Space", "Ask Claude, or find a tool"},
+    {"Space", "Ask, or find a tool"},
     {"X", "Stop what is running"},
     {"M  B", "Mute, screen off"},
   };

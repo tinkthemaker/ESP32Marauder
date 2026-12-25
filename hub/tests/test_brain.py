@@ -1,8 +1,13 @@
 import json
+import os
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from unittest import mock
 
-from neural_hub.brain import Brain, Declined, Offline
+from neural_hub import brain as brain_module
+from neural_hub.brain import Brain, Declined, Offline, make_client
 from neural_hub.config import Config
 from neural_hub.report import checked, coverage, write_report
 from neural_hub.scanner import Scanner, parse_nmap
@@ -36,6 +41,8 @@ class FakeLink:
 
 
 class BrainTests(unittest.TestCase):
+    config = Config(provider="claude")
+
     def setUp(self):
         self.link, self.store = FakeLink(), Store(":memory:")
         self.addCleanup(self.store.close)
@@ -52,7 +59,10 @@ class BrainTests(unittest.TestCase):
     def brain(self, *replies):
         self.claude = FakeClaude(*replies)
         self.addCleanup(self.claude.close)
-        return Brain(self.claude.client, Config(), self.store, self.tools)
+        return Brain(self.client(), self.config, self.store, self.tools)
+
+    def client(self):
+        return self.claude.client
 
     def test_a_question_looks_first_then_answers(self):
         brain = self.brain(tool("alerts"), tool("suggest_menu_item", item="alerts"),
@@ -60,12 +70,17 @@ class BrainTests(unittest.TestCase):
         answer = brain.ask("is anything following me?", "Home")
         self.assertEqual((answer.text, answer.menu), ("An AirTag's been near you.", "alerts"))
         first, second, third = self.claude.requests
-        self.assertEqual((first["model"], first["fallbacks"], first["output_config"]),
-                         ("claude-opus-5-6", "default", {"effort": "medium"}))
-        self.assertIn("server-side-fallback-2026-07-01", first["beta"])
+        self.check_request(first)
         self.assertNotIn("tool_choice", first)
         self.assertEqual(third["messages"][: len(second["messages"])], second["messages"])
         self.assertIn('"count":3', second["messages"][2]["content"][0]["content"])
+
+    def check_request(self, request):
+        self.assertEqual((request["model"], request["fallbacks"], request["output_config"], request["auth"]),
+                         ("claude-opus-5-6", "default", {"effort": "medium"}, "Bearer test"))
+        self.assertIn("server-side-fallback-2026-07-01", request["beta"])
+        self.assertTrue(all(t["strict"] for t in request["tools"]))
+        self.assertNotIn("provider", request)
 
     def test_full_hardware_addresses_never_leave(self):
         self.store.add_network(visit())
@@ -153,10 +168,92 @@ class BrainTests(unittest.TestCase):
         with self.assertRaisesRegex(Offline, "internet"):
             brain.ask("hi")
 
+    def test_a_refused_history_is_dropped(self):
+        brain = self.brain(text("One."), text("Two."))
+        brain.ask("first")
+        self.claude.status = 400
+        with self.assertRaises(Offline):
+            brain.ask("second")
+        self.claude.status = 200
+        self.assertEqual(brain.ask("second").text, "Two.")
+        self.assertEqual(len(self.claude.requests[-1]["messages"]), 1)
+
     def test_endless_tool_use_ends(self):
         with self.assertRaisesRegex(Declined, "too many steps"):
             self.brain(*[tool("watchlist")] * 20).ask("loop")
         self.assertEqual(len(self.claude.requests), 8)
+
+
+class OpenRouterTests(BrainTests):
+    """Every test above again, so the same rules hold for a Claude model on OpenRouter."""
+
+    config = Config(provider="openrouter")
+
+    def setUp(self):
+        super().setUp()
+        # An Anthropic key on the same computer must never be sent to OpenRouter
+        self.enterContext(mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-key", "ANTHROPIC_API_KEY": "private"}))
+
+    def client(self):
+        with mock.patch.object(brain_module, "OPENROUTER_URL", self.claude.url):
+            return make_client(self.config).with_options(max_retries=0)
+
+    def check_request(self, request):
+        self.assertEqual((request["model"], request["output_config"], request["auth"], request["key"]),
+                         ("anthropic/claude-opus-5.6", {"effort": "medium"}, "Bearer or-key", None))
+        self.assertEqual(request["provider"],
+                         {"data_collection": "deny", "require_parameters": True, "order": ["anthropic"]})
+        self.assertEqual((request["path"].split("?")[0], request["beta"]), ("/v1/messages", None))
+        self.assertNotIn("fallbacks", request)
+        self.assertFalse(any("strict" in t for t in request["tools"]))
+
+    def test_without_its_key_nothing_is_sent(self):
+        del os.environ["OPENROUTER_API_KEY"]
+        with self.assertRaisesRegex(Offline, "no OpenRouter key"):
+            self.brain(text("Hi.")).ask("hi")
+        self.assertEqual(self.claude.requests, [])
+
+    def test_its_own_problems_are_explained(self):
+        brain = self.brain({"type": "error", "error": {"type": "api_error", "message": "no"}})
+        with self.assertRaisesRegex(Offline, "OpenRouter sent an unusable reply"):
+            brain.ask("hi")
+        for status, words in ((402, "credits"), (403, "limit"), (404, "no service"), (503, "no service")):
+            self.claude.status = status
+            with self.assertRaisesRegex(Offline, words):
+                brain.ask("hi")
+
+
+class OtherModelTests(OpenRouterTests):
+    """And again for a model from another company."""
+
+    config = Config(provider="openrouter", model="example/model-1")
+
+    def check_request(self, request):
+        self.assertEqual((request["model"], request["provider"]),
+                         ("example/model-1", {"data_collection": "deny", "require_parameters": True}))
+        self.assertFalse({"output_config", "cache_control", "fallbacks"} & set(request))
+
+    def test_it_is_not_called_claude(self):
+        with self.assertRaisesRegex(Declined, "^The AI declined"):
+            self.brain(text("", "refusal")).ask("hi")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_each_service_reads_only_its_own_key(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "anthropic_api_key").write_text("a\n")
+            Path(folder, "openrouter_api_key").write_text("")  # As the installer leaves it
+            with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": folder}, clear=True):
+                self.assertEqual(Config(provider="claude").api_key(), "a")
+                self.assertIsNone(Config(provider="openrouter").api_key())
+
+    def test_names_follow_the_model(self):
+        for provider, model, name in (("claude", "", "Claude"), ("openrouter", "", "Claude"),
+                                      ("openrouter", "~anthropic/claude-haiku-latest", "Claude"),
+                                      ("openrouter", "example/claude-like", "The AI")):
+            self.assertEqual(Config(provider=provider, model=model).ai, name)
+        with self.assertRaisesRegex(ValueError, "claude or openrouter"):
+            Config(provider="other")
 
 
 def finding(**changes):
@@ -177,19 +274,20 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(kept[0]["text"], "Verify CVE-2018-15473 and (unconfirmed ID).")
 
     def test_the_library_request_and_reply(self):
-        claude = FakeClaude(text(json.dumps({"findings": [finding()]})), text("not json"), text("", "refusal"))
+        claude = FakeClaude(text(json.dumps({"findings": [finding()]})), text("not json"), text("", "refusal"),
+                            text('{"findings":[{"title":"No other fields"}]}'), text('["findings"]'))
         self.addCleanup(claude.close)
         store = Store(":memory:")
         self.addCleanup(store.close)
         tools = Toolbox(None, store, Scanner(store), None)
         report = write_report(claude.client, Config(), store, tools, self.scan)
-        self.assertEqual((report["by"], len(report["findings"])), ("claude", 1))
+        self.assertEqual((report["by"], len(report["findings"])), ("Claude", 1))
         request = claude.requests[0]
         self.assertEqual(request["output_config"]["effort"], "medium")
         self.assertEqual(request["output_config"]["format"]["type"], "json_schema")
         self.assertNotIn("DD:EE", json.dumps(request))
         self.assertIn("CVE-2018-15473", request["messages"][0]["content"])
-        for _ in range(2):
+        for _ in range(4):
             with self.assertRaises(Declined):
                 write_report(claude.client, Config(), store, tools, self.scan)
 

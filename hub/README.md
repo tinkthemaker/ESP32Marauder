@@ -1,11 +1,12 @@
 # Pi hub
 
 A service for a Raspberry Pi Zero WH that's cabled to the Cardputer. It answers
-questions through Claude, runs network checks you approve, and keeps the history.
+questions through Claude (directly or through OpenRouter), runs network checks you approve, and keeps the history.
 
 **Status:** tested on a PC against a simulated Cardputer, a local stand-in for
-Claude, and real nmap on a private test network. It hasn't run on a Pi, with a
-real Cardputer or against the real Claude and vulners.com services yet. The
+the Claude and OpenRouter services, and real nmap on a private test network. It hasn't
+run on a Pi, with a real Cardputer or against the real Claude, OpenRouter and
+vulners.com services yet. The
 Cardputer needs firmware with the Ask screen (`Space` opens it).
 
 ## Try it without a Pi
@@ -16,6 +17,7 @@ Needs Linux or WSL, and Python 3.11 or newer.
 cd hub
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 export ANTHROPIC_API_KEY=...   # optional; without it, questions report a missing key
+# or: export NEURAL_HUB_PROVIDER=openrouter OPENROUTER_API_KEY=...
 .venv/bin/python -m neural_hub --simulate --console
 ```
 
@@ -26,10 +28,10 @@ it scans the Wi-Fi network the computer is on, once you've recorded it with `/mi
 
 1. Write Raspberry Pi OS Lite (32-bit) to an SD card. In the Imager's settings, add
    your Wi-Fi and turn on SSH.
-2. In the Claude Console, create a workspace with a spend limit and a key for this
-   Pi alone.
+2. Make a key for this Pi alone, with a spend limit: a workspace in the Claude
+   Console, or a key with a **Key limit** on OpenRouter.
 3. Copy this repository to the Pi and run `sudo bash hub/deploy/install.sh`. It asks
-   for the key.
+   which service to use, and for its key.
 4. Connect the Cardputer to the Pi's USB port (the one not marked PWR) with a
    micro-USB OTG adapter.
 
@@ -42,6 +44,34 @@ sudo env NEURAL_HUB_DB=/root/hub-test.db NEURAL_HUB_KEY_FILE=/etc/neural-hub/ant
   venv/bin/python -m neural_hub --console
 ```
 
+For OpenRouter, change the key file to `openrouter_api_key` and add
+`NEURAL_HUB_PROVIDER=openrouter`.
+
+## Claude or OpenRouter
+
+Set `NEURAL_HUB_PROVIDER` to `claude` (the default) or `openrouter` in
+`/etc/neural-hub/settings.env`, then run `install.sh` again. Each service keeps its
+own key file, so switching back needs no new key.
+
+The permission records, the approval screen and the checks on every tool call are the
+hub's own code. They're the same for both services and for every model.
+
+On OpenRouter:
+
+- The default is `anthropic/claude-opus-5.6`. `NEURAL_HUB_MODEL` picks another. It has
+  to support tools, and reports also need structured output. OpenRouter only
+  guarantees this message format with Anthropic's own service, and weaker models may
+  use the tools badly. The Cardputer then says "The AI" where it would say "Claude".
+- Your questions and results pass through OpenRouter as well as the company that runs
+  the model. OpenRouter [says](https://openrouter.ai/docs/guides/privacy/data-collection)
+  it stores token counts and timing, and stores prompts only if you turn logging on,
+  apart from content flagged as child abuse material.
+- The hub asks it to skip companies that may keep prompts and train on them. Some
+  may still keep them for a while to prevent abuse. For
+  [zero retention](https://openrouter.ai/docs/guides/features/zdr), turn it on in your
+  OpenRouter settings and choose a model that allows it. Claude Opus 5.6 needs 30 days.
+- A question that Claude refuses isn't retried on another model, as it is directly.
+
 ## What it will and won't do
 
 - A network is checked only if it has a permission record. Someone else's needs who
@@ -51,9 +81,9 @@ sudo env NEURAL_HUB_DB=/root/hub-test.db NEURAL_HUB_KEY_FILE=/etc/neural-hub/ant
   really given, and a router's address can be copied.
 - nmap runs in three fixed profiles, on private addresses in the joined network. It
   never guesses passwords or runs exploits.
-- Claude can read freely. Starting, stopping or changing anything waits for your
+- The model can read freely. Starting, stopping or changing anything waits for your
   approval. It has no tool for attacks, settings, files or permission records.
-- Claude receives your question, nearby network and device names, local addresses,
+- The model receives your question, nearby network and device names, local addresses,
   open ports and software versions. Hardware addresses are shortened. vulners.com
   receives software names and versions.
 - The hub opens no network port.
@@ -63,8 +93,9 @@ permission would then last longer than intended, so check the date on the visit 
 
 ## Settings
 
-Environment variables: `NEURAL_HUB_MODEL` (default `claude-opus-5-6`; Anthropic keeps
-its requests for 30 days), `NEURAL_HUB_EFFORT` (`medium`), `NEURAL_HUB_DEVICE`
+Environment variables, or lines in `settings.env` on the Pi: `NEURAL_HUB_PROVIDER`
+(`claude`), `NEURAL_HUB_MODEL` (Claude Opus 5.6; Anthropic keeps its requests for 30
+days), `NEURAL_HUB_EFFORT` (`medium` on Claude), `NEURAL_HUB_DEVICE`
 (`auto`), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
 
 ## Tests

@@ -23,15 +23,20 @@ class FakeClaude:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                outer.requests.append({"path": self.path, "beta": self.headers.get("anthropic-beta"), **body})
+                outer.requests.append({"path": self.path, "beta": self.headers.get("anthropic-beta"),
+                                       "auth": self.headers.get("authorization"), "key": self.headers.get("x-api-key"),
+                                       **body})
                 if outer.status != 200:
                     reply = {"type": "error", "error": {"type": "api_error", "message": "no"}}
                 else:
                     item = outer.replies.pop(0)
-                    content, stop = item() if callable(item) else item
-                    reply = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
-                             "content": content, "stop_reason": stop, "stop_sequence": None,
-                             "usage": {"input_tokens": 10, "output_tokens": 5}}
+                    if isinstance(item, dict):  # A whole reply, for services that fail inside a 200
+                        reply = item
+                    else:
+                        content, stop = item() if callable(item) else item
+                        reply = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+                                 "content": content, "stop_reason": stop, "stop_sequence": None,
+                                 "usage": {"input_tokens": 10, "output_tokens": 5}}
                 data = json.dumps(reply).encode()
                 self.send_response(outer.status)
                 self.send_header("content-type", "application/json")
@@ -44,8 +49,8 @@ class FakeClaude:
 
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.client = anthropic.Anthropic(
-            api_key="test", max_retries=0, base_url=f"http://127.0.0.1:{self.server.server_port}")
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        self.client = anthropic.Anthropic(api_key="test", max_retries=0, base_url=self.url)
 
     def close(self):
         self.server.shutdown()

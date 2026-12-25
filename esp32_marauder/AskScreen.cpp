@@ -113,8 +113,10 @@ void AskScreen::close() {
 const char* AskScreen::notice() const {
   if (open_) return nullptr;
   if (unseen_) {
-    if (page_ == Page::Approve) return "Claude needs your OK";
-    return page_ == Page::Answer ? "Claude answered" : "The Pi has news";
+    static char text[32];
+    if (page_ != Page::Approve && page_ != Page::Answer) return "The Pi has news";
+    snprintf(text, sizeof(text), page_ == Page::Approve ? "%s needs your OK" : "%s answered", ai_);
+    return text;
   }
   return busy_ ? "The Pi is working" : nullptr;
 }
@@ -296,6 +298,7 @@ void AskScreen::handleMessage(char* json) {
     const char* key = doc["k"] | "";
     const bool restarted = key_[0] && strcmp(key_, key) != 0;
     strlcpy(key_, key, sizeof(key_));
+    strlcpy(ai_, doc["ai"] | "Claude", sizeof(ai_));
     strlcpy(network_, doc["network"] | "", sizeof(network_));
     strlcpy(range_, doc["range"] | "", sizeof(range_));
     strlcpy(permission_, doc["permission"] | "", sizeof(permission_));
@@ -331,7 +334,7 @@ void AskScreen::handleMessage(char* json) {
       approval_ += "\n";
       approval_ += line | "";
     }
-    approval_why_ = String("Claude says: ") + (doc["why"] | "");
+    approval_why_ = String(ai_) + " says: " + (doc["why"] | "");
     const uint16_t lines = wrapLine(approval_.c_str(), 0, nullptr) + 1 +
                            wrapLine(approval_why_.c_str(), 0, nullptr);
     reader_ = {};
@@ -377,7 +380,7 @@ void AskScreen::handleMessage(char* json) {
     snprintf(report_head_, sizeof(report_head_), "%d device%s on %s", devices, devices == 1 ? "" : "s",
              doc["network"] | "");
     report_note_ = doc["note"] | "";
-    if (doc["waiting"] | false) report_note_ += " Claude can explain it once the Pi is online.";
+    if (doc["waiting"] | false) report_note_ += String(" ") + ai_ + " can explain it once the Pi is online.";
     selected_ = 0;
     this->arrive(Page::Report);
   } else if (strcmp(type, "item") == 0) {
@@ -494,7 +497,7 @@ void AskScreen::drawAskChoices() {
   CardputerUI::textLine(tft, 46,
                         link_ == Link::Unknown ? "Looking for the Pi..."
                         : link_ == Link::Down  ? "No link to the Pi. On this device:"
-                        : !choice_count_       ? "Press Enter to ask Claude."
+                        : !choice_count_       ? "Press Enter to ask."
                         : question_.length()   ? "Or go straight to:"
                                                : "Type a question, or go straight to:",
                         Tone::Dim);
@@ -552,7 +555,7 @@ void AskScreen::drawApprove() {
   auto& tft = display_obj.tft;
   this->header("Allow this?");
   if (reader_.pages > 1) CardputerUI::headerPosition(tft, reader_.page() + 1, reader_.pages);
-  CardputerUI::textLine(tft, 19, "Claude wants to:", Tone::Dim);
+  CardputerUI::textLine(tft, 19, (String(ai_) + " wants to:").c_str(), Tone::Dim);
   const uint16_t facts = wrapLine(approval_.c_str(), 0, nullptr);
   const uint16_t total = facts + 1 + wrapLine(approval_why_.c_str(), 0, nullptr);
   char line[CardputerAsk::kLineChars + 1];

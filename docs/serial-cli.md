@@ -84,15 +84,15 @@ Monitor, stop when you press `X` or `H`.
 
 ### Ask
 
-`Space` opens a page to type on. `Enter` sends the question to Claude through the Pi
-hub, and `Tab` moves to the tools that fit the words you typed. Attacks, erasing and
+`Space` opens a page to type on. `Enter` sends the question to Claude, or the model
+you chose on OpenRouter, through the Pi hub, and `Tab` moves to the tools that fit the words you typed. Attacks, erasing and
 updates are never in that list. Without the Pi the list still works, and `Enter`
 saves the question for later.
 
-Claude can't start, stop or check anything by itself. Each request opens **Allow
+The model can't start, stop or check anything by itself. Each request opens **Allow
 this?** with what would happen, and only `Enter` on the last page allows it. `Del`
 says no. `X` cancels the whole question. If you leave the page, Home says when
-Claude needs you.
+it needs you.
 
 **Wi-Fi > My network > Check for weak spots** checks the network the Pi is joined
 to. The first time, it asks whose network it is. For someone else's it wants to know

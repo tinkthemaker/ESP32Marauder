@@ -123,7 +123,7 @@ class Service:
         current = self.scanner.network()
         record = self.store.find_network(current.ssid, current.router_mac) if current else None
         self.send(
-            "state", k=self.key, date=time.strftime("%Y-%m-%d %H:%M"), busy=self._busy.is_set(),
+            "state", k=self.key, ai=self.config.ai, date=time.strftime("%Y-%m-%d %H:%M"), busy=self._busy.is_set(),
             waiting=len(self.store.unfinished_reports()), network=for_screen(clean(current.ssid, 32)) if current else "",
             range=current.subnet if current else "",
             permission="" if record is None else "mine" if record.mine else "visit",
@@ -246,7 +246,7 @@ class Service:
         assert scan is not None
         waiting = False
         if scan["hosts"] and scan["report"] is None and not self.tools.cancel.is_set():
-            self._progress("Asking Claude")
+            self._progress(f"Asking {self.config.ai}")
             try:
                 scan["report"] = write_report(self.client, self.config, self.store, self.tools, scan)
                 self.store.save_report(scan_id, scan["report"])

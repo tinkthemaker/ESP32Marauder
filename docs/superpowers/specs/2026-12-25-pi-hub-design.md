@@ -5,8 +5,8 @@ Cardputer over USB and small enough to carry, talks to Claude and runs light
 network checks. The Cardputer stays the keyboard, the screen and the place where
 anything active is approved.
 
-**This step** builds the hub software and tests it against a simulated Cardputer.
-It changes no firmware.
+**This step** builds the hub software and the Cardputer's Ask screen, and tests them
+against each other in a simulator. Nothing is flashed.
 
 ## Rules
 
@@ -30,6 +30,9 @@ It changes no firmware.
 - Known vulnerabilities come from a version lookup. IDs Claude adds itself are
   removed.
 - A scan works without internet. Its report waits, and is finished later.
+- The model comes from Claude directly or through OpenRouter, set on the Pi. Both use
+  the same message format and the same code after the reply, so these rules don't
+  depend on the service or the model.
 - The hub opens no network port. The API key is a file only the service can read.
 
 ## Approaches considered
@@ -46,5 +49,5 @@ that start on the Cardputer, and its web API accepts commands without a password
 
 ## Later steps
 
-Ask and approval screens in firmware, joining Wi-Fi from the Cardputer, safe
+Joining Wi-Fi from the Cardputer, safe
 shutdown, nightly checks, an optional e-ink status screen, a phone page.

@@ -35,22 +35,23 @@ class Console:
         self.service: Service | None = None
         self.approval = 0
         self.network = self.key = ""
+        self.ai = "Claude"
 
     def send(self, message: dict[str, Any]) -> None:
         kind = message.pop("t")
         if kind == "state":
-            self.network, self.key = message["network"], message.pop("k")
+            self.network, self.key, self.ai = message["network"], message.pop("k"), message["ai"]
         if kind == "approve":
             self.approval = message["id"]
             print(f"\nALLOW THIS? {message['title']}\n  " + "\n  ".join(message["lines"]))
-            print(f"  Why (Claude): {message['why']}\n  y = allow, n = no", flush=True)
+            print(f"  Why ({self.ai}): {message['why']}\n  y = allow, n = no", flush=True)
         elif kind == "answer":
             print(f"\n{message['text']}" + (f"\n[Menu: {message['menu']}]" if message["menu"] else ""), flush=True)
         elif kind == "report":
             print(f"\n{message['network']}: {message['devices']} devices. {message['note']}")
             for n, item in enumerate(message["items"]):
                 print(f"  {n}  {item['level']:9} {item['title']}  {item['ip']}" + (f":{item['port']}" if item["port"] else ""))
-            print("  Waiting for Claude: /finish when online" if message["waiting"] else "", flush=True)
+            print(f"  Waiting for {self.ai}: /finish when online" if message["waiting"] else "", flush=True)
         elif kind in ("step", "error"):
             print(("... " if kind == "step" else "! ") + message["text"], flush=True)
         elif kind != "idle":

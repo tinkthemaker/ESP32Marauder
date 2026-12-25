@@ -122,6 +122,7 @@ class AskScreen {
 
   // From `state`
   char key_[33] = {};
+  char ai_[13] = "Claude";  // What the Pi calls the model that answers
   char network_[33] = {};
   char range_[19] = {};
   char permission_[6] = {};
@@ -141,7 +142,7 @@ class AskScreen {
   int32_t approval_id_ = 0;
   uint32_t approval_at_ = 0;
   String approval_;      // Written by the hub
-  String approval_why_;  // Written by Claude, and shown as such
+  String approval_why_;  // Written by the model, and shown as such
   CardputerAsk::Reader reader_;  // Approval, answer, message or finding
 
   String text_;  // The answer or message on the screen

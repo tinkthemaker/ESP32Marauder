@@ -55,9 +55,9 @@ The Pi waits up to 3 seconds for that before it gives up. The longest message is
 
 | `t` | Fields | Show |
 |---|---|---|
-| `state` | `k`, `network`, `range`, `permission` (`""`, `mine`, `visit`), `ends`, `date`, `busy`, `waiting` | Status. Show `date` on the visit form: a Pi has no clock battery, so its date can be wrong until it's been online |
+| `state` | `k`, `ai`, `network`, `range`, `permission` (`""`, `mine`, `visit`), `ends`, `date`, `busy`, `waiting` | Status. `ai` is what to call the model: `Claude` or `The AI`. Show `date` on the visit form: a Pi has no clock battery, so its date can be wrong until it's been online |
 | `step` | `text` | Progress |
-| `approve` | `id`, `title`, `lines`, `why` | The approval screen. Mark `why` as Claude's words |
+| `approve` | `id`, `title`, `lines`, `why` | The approval screen. Mark `why` as the model's words |
 | `expired` | `id` | Close that approval screen |
 | `answer` | `text`, `menu` | The answer, and a menu item to offer if not empty |
 | `report` | `scan`, `network`, `devices`, `note`, `by`, `waiting`, `items` (`level`, `title`, `ip`, `port`) | Ranked results. Always show `note` |
@@ -65,7 +65,7 @@ The Pi waits up to 3 seconds for that before it gives up. The longest message is
 | `error` | `text` | A message |
 | `idle` | | The job has ended |
 
-`level` is `fix_first`, `fix_soon`, `check`, `ok`, or `found` when Claude hasn't
+`level` is `fix_first`, `fix_soon`, `check`, `ok`, or `found` when the model hasn't
 ranked the results. `menu` is `patrol`, `wifi_devices`, `bluetooth_devices`,
 `deauth_alarm`, `alerts` or `my_network`.
 

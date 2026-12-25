@@ -31,6 +31,9 @@ SCHEMA = {
     "required": ["findings"], "additionalProperties": False,
 }
 
+FIELDS = [(k, {"string": str, "integer": int}[v["type"]])
+          for k, v in SCHEMA["properties"]["findings"]["items"]["properties"].items()]
+
 SYSTEM = f"""You turn a home or small office network check into a ranked list for the person who ran it. They own the \
 network or have the owner's permission.
 
@@ -49,14 +52,16 @@ def write_report(client: Any, config: Config, store: Store, tools: Toolbox, scan
     response = call(client, config, store, system=SYSTEM, messages=[{"role": "user", "content": details}],
                     output_config={"format": {"type": "json_schema", "schema": SCHEMA}})
     if response.stop_reason == "refusal":
-        raise Declined("Claude declined to explain this check. The results are still here.")
+        raise Declined(f"{config.ai} declined to explain this check. The results are still here.")
     try:
         if response.stop_reason != "end_turn":
             raise ValueError(response.stop_reason)
         findings = json.loads(text_of(response))["findings"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise Declined("Claude's report was unusable. Try again.") from exc
-    return {"by": "claude", "note": coverage(scan), "findings": checked(scan, findings)}
+        if not all(isinstance(f.get(k), kind) and not isinstance(f[k], bool) for f in findings for k, kind in FIELDS):
+            raise ValueError("wrong fields")  # Not every model keeps to the schema
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise Declined(f"{config.ai}'s report was unusable. Try again.") from exc
+    return {"by": config.ai, "note": coverage(scan), "findings": checked(scan, findings)}
 
 
 def checked(scan: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -78,7 +83,7 @@ def checked(scan: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict[s
 
 
 def plain_report(scan: dict[str, Any]) -> dict[str, Any]:
-    """What was found, without Claude: used until there is internet."""
+    """What was found, without the model: used until there is internet."""
     findings = []
     for host in sorted(scan["hosts"], key=lambda h: -len(h["ports"])):
         who = for_screen(host["name"] or host["maker"] or host["ip"])

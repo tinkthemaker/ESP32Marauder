@@ -1,4 +1,9 @@
-"""The conversation with Claude."""
+"""The conversation with the model.
+
+It speaks Anthropic's Messages format to either service: Claude directly, or OpenRouter,
+which accepts the same format for the models it carries. Everything after the reply is
+shared, so permission and approval don't depend on the service or the model.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ from .text import for_screen
 from .tools import TOOLS, Toolbox
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+OPENROUTER_URL = "https://openrouter.ai/api"
 MAX_ROUNDS = 8
 MAX_TOKENS = 8000
 ANSWER_LIMIT = 1500
@@ -41,7 +47,7 @@ signal means nearby, not following. If a check was stopped or incomplete, say so
 
 
 class Offline(Exception):
-    """Claude can't be reached. Written for the person."""
+    """The model can't be reached. Written for the person."""
 
 
 class Declined(Exception):
@@ -55,36 +61,73 @@ class Answer:
 
 
 def make_client(config: Config) -> anthropic.Anthropic:
+    if config.openrouter:
+        # Never None: the library would then look for an Anthropic key and send it to OpenRouter
+        return anthropic.Anthropic(auth_token=config.api_key() or "missing", base_url=OPENROUTER_URL,
+                                   timeout=120.0, max_retries=1)
     return anthropic.Anthropic(api_key=config.api_key(), timeout=120.0, max_retries=1)
+
+
+def options(config: Config, request: dict[str, Any]) -> dict[str, Any]:
+    """The request in the form its service accepts."""
+    output = ({"effort": config.effort} if config.effort else {}) | request.pop("output_config", {})
+    if output:
+        request["output_config"] = output
+    if not config.openrouter:
+        # A refused question is retried on a model chosen by Anthropic
+        return {"betas": [FALLBACK_BETA], "fallbacks": "default", **request}
+    # OpenRouter drops "strict" without a beta header. The toolbox checks every argument itself.
+    if "tools" in request:
+        request["tools"] = [{k: v for k, v in tool.items() if k != "strict"} for tool in request["tools"]]
+    routing: dict[str, Any] = {
+        "data_collection": "deny",  # Skip companies that may keep prompts and train on them
+        "require_parameters": True,  # Skip companies that would ignore the tools
+    }
+    if config.is_claude:
+        # Claude's thinking is tied to where it was made, so stay with Anthropic while it's up
+        routing["order"] = ["anthropic"]
+    else:
+        request.pop("cache_control", None)
+    return {**request, "extra_body": {"provider": routing}}
+
+
+def explain(config: Config, status: int) -> str:
+    """An HTTP error as something a person can act on, short enough for the Cardputer."""
+    if status == 401:
+        return f"{config.service} refused the API key. Check the key on the Pi."
+    if status == 429:
+        return f"{config.service}'s usage limit was reached. Try again later."
+    if config.openrouter:
+        if status == 402:
+            return "OpenRouter is out of credits. Add some, then ask again."
+        if status == 403:
+            return "OpenRouter blocked this. The key's spending limit may be used up."
+        if status in (404, 503):
+            return "OpenRouter has no service for this model that fits the hub's privacy and tool rules."
+    return f"{config.service} returned an error ({status}). Try again later."
 
 
 def call(client: Any, config: Config, store: Store, **request: Any) -> Any:
     """One request, with its errors turned into something a person can act on."""
+    if config.openrouter and not config.api_key():
+        raise Offline("There is no OpenRouter key on the Pi yet.")
     try:
-        response = client.beta.messages.create(
-            model=config.model,
-            max_tokens=MAX_TOKENS,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",  # A refused question is retried on a model chosen by Anthropic
-            output_config={"effort": config.effort, **request.pop("output_config", {})},
-            **request,
-        )
+        response = client.beta.messages.create(model=config.model, max_tokens=MAX_TOKENS, **options(config, request))
     except anthropic.APIConnectionError as exc:  # Includes timeouts
-        raise Offline("Can't reach Claude. Check the Pi's internet.") from exc
-    except anthropic.AuthenticationError as exc:
-        raise Offline("Claude refused the API key. Check the key on the Pi.") from exc
-    except anthropic.RateLimitError as exc:
-        raise Offline("Claude's usage limit was reached. Try again later.") from exc
+        raise Offline(f"Can't reach {config.service}. Check the Pi's internet.") from exc
     except anthropic.APIStatusError as exc:
-        raise Offline(f"Claude returned an error ({exc.status_code}). Try again later.") from exc
+        raise Offline(explain(config, exc.status_code)) from exc
     except TypeError as exc:  # The library raises this when it finds no key at all
         if "authentication" not in str(exc):
             raise
         raise Offline("There is no API key on the Pi yet.") from exc
-    usage = response.usage
+    usage = getattr(response, "usage", None)
+    if usage is None or not isinstance(getattr(response, "content", None), list):
+        # OpenRouter can report a failure inside a reply that looks successful
+        raise Offline(f"{config.service} sent an unusable reply. Try again.")
     total_in = sum(getattr(usage, k, 0) or 0
                    for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    store.add_usage(response.model, total_in, usage.output_tokens)
+    store.add_usage(response.model or config.model, total_in, usage.output_tokens or 0)
     return response
 
 
@@ -116,8 +159,10 @@ class Brain:
         kept = len(self.messages)
         try:
             answer = self._ask(question, screen)
-        except BaseException:
+        except BaseException as exc:
             del self.messages[kept:]
+            if isinstance(exc.__cause__, anthropic.BadRequestError):
+                self.reset()  # The history itself may be what was refused
             raise
         self._questions += 1
         self._last = self._clock()
@@ -129,24 +174,25 @@ class Brain:
         context = f"[{stamp}" + (f", on the {screen} screen" if screen else "") + "]"
         self.messages.append({"role": "user", "content": f"{context} {question}"})
         known = {m.upper() for m in CVE_RE.findall(question.upper())}
+        ai = self.config.ai
         for _ in range(MAX_ROUNDS):
-            self.progress("Asking Claude")
+            self.progress(f"Asking {ai}")
             response = call(self.client, self.config, self.store, system=SYSTEM, tools=TOOLS,
                             messages=self.messages, cache_control={"type": "ephemeral"})
             if self.tools.cancel.is_set():
                 raise Declined("Stopped.")
             if response.stop_reason == "refusal":
-                raise Declined("Claude declined to answer that.")
+                raise Declined(f"{ai} declined to answer that.")
             if response.stop_reason == "schema_enforcement_failed":
-                raise Declined("Claude's reply was unusable. Ask again.")
+                raise Declined(f"{ai}'s reply was unusable. Ask again.")
             calls = [b for b in response.content if b.type == "tool_use"]
             if response.stop_reason != "tool_use":
                 if calls:  # Cut off while naming a tool: its arguments can't be trusted
-                    raise Declined("Claude's reply was cut short. Try a smaller question.")
+                    raise Declined(f"{ai}'s reply was cut short. Try a smaller question.")
                 self.messages.append({"role": "assistant", "content": response.content})
                 text = for_screen(only_known_cves(text_of(response), known | self.tools.known_cves))
                 if not text:
-                    raise Declined("Claude sent an empty answer. Ask again.")
+                    raise Declined(f"{ai} sent an empty answer. Ask again.")
                 if len(text) > ANSWER_LIMIT:
                     text = text[: ANSWER_LIMIT - 3] + "..."
                 return Answer(text, self.tools.menu)
