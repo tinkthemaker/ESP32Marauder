@@ -101,6 +101,7 @@ class ServiceTests(unittest.TestCase):
         first = self.device.wait("approve")
         self.device.press("deny", id=first["id"])
         self.device.wait("answer")
+        self.device.wait("idle")  # Until then the hub turns a new question away
         self.device.press("ask", text="check again")
         second = self.device.wait("approve")
         self.assertNotEqual(first["id"], second["id"])
