@@ -230,8 +230,23 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual(len(found["ble_devices"]), marauder_ingest.MAX_ROWS)
                 self.assertEqual({r["vendor"] for r in found["ble_devices"]}, {"Apple"})
                 self.assertEqual(found["ble_devices"][0]["mac"], "C2:00:00:00:00:3B")  # Newest first
+            self.assertEqual(found["ble_types"], {"FindMy": 60})
             self.assertEqual(marauder_ingest.db_recent(db, 1)["totals"]["ble_devices"], 61)
             self.assertEqual(marauder_ingest.db_search(db, "nobody")["totals"]["ble_devices"], 0)
+
+    def test_undated_history_is_ordered_by_times_seen(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "db.sqlite"
+            for session in range(2):
+                rows = [{"ts": 1, "mac": "01:00:00:00:00:C2", "type": "BLE", "mfg": "0x004c"}]
+                rows += [{"ts": 1, "mac": "02:00:00:00:00:C2", "type": "Flipper", "mfg": "0x0fba"}] * (session + 2)
+                log = Path(td) / f"ble_{session}.jsonl"
+                log.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                marauder_ingest.ingest_path(log, db)
+            found = marauder_ingest.db_search(db, "C2:00")["ble_devices"]
+            self.assertEqual([r["seen_count"] for r in found], [5, 2])
+            # Two alerts from one device must not look like two devices
+            self.assertEqual([a["alerts"] for a in marauder_ingest.db_summary(db)["top_alerts"]], [2])
 
     def test_ble_log_uses_epoch_not_uptime(self) -> None:
         now = int(time.time())

@@ -597,6 +597,12 @@ def db_summary(db_path: Path) -> dict[str, Any]:
             "SELECT kind, detail, rssi, channel, source_file, seen_at FROM alerts ORDER BY id DESC LIMIT 10"
         )
     ]
+    top_alerts = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT kind, detail, COUNT(*) AS alerts FROM alerts GROUP BY kind, detail ORDER BY alerts DESC LIMIT 10"
+        )
+    ]
     conn.close()
     return {
         "exists": True,
@@ -605,6 +611,7 @@ def db_summary(db_path: Path) -> dict[str, Any]:
         "top_probed_ssids": top_probed,
         "top_aps": top_aps,
         "top_ble": top_ble,
+        "top_alerts": top_alerts,
         "recent_alerts": recent_alerts,
     }
 
@@ -612,12 +619,12 @@ def db_summary(db_path: Path) -> dict[str, Any]:
 def _select(conn: sqlite3.Connection, table: str, columns: str, where: str, order: str, params: tuple) -> tuple[int, list[dict[str, Any]]]:
     """How many rows match, and the first MAX_ROWS of them."""
     total = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}", params).fetchone()[0]
-    rows = conn.execute(f"SELECT {columns} FROM {table} WHERE {where} ORDER BY {order} DESC LIMIT {MAX_ROWS}", params)
+    rows = conn.execute(f"SELECT {columns} FROM {table} WHERE {where} ORDER BY {order} LIMIT {MAX_ROWS}", params)
     return total, [readable(r) for r in rows]
 
 
 def db_search(db_path: Path, query: str) -> dict[str, Any]:
-    """Newest matches first. totals counts every match, including those past MAX_ROWS."""
+    """Newest matches first, then undated ones by times seen. totals and ble_types count every match."""
     if not db_path.exists():
         return {"exists": False, "query": query}
     like = f"%{query}%"
@@ -625,10 +632,10 @@ def db_search(db_path: Path, query: str) -> dict[str, Any]:
     conn.row_factory = sqlite3.Row
     companies = [code for code, name in BLE_COMPANIES.items() if query.lower() in name.lower()]
     searches = {
-        "wifi_aps": (("bssid", "ssid", "vendor"), "last_seen"),
-        "wifi_probes": (("client_mac", "ssid", "vendor"), "seen_at"),
-        "ble_devices": (("mac", "name", "device_type", "vendor", "mfg_id"), "last_seen"),
-        "alerts": (("kind", "detail"), "seen_at"),
+        "wifi_aps": (("bssid", "ssid", "vendor"), "last_seen DESC, beacons DESC"),
+        "wifi_probes": (("client_mac", "ssid", "vendor"), "seen_at DESC"),
+        "ble_devices": (("mac", "name", "device_type", "vendor", "mfg_id"), "last_seen DESC, seen_count DESC"),
+        "alerts": (("kind", "detail"), "seen_at DESC"),
     }
     res: dict[str, Any] = {"query": query, "totals": {}}
     for table, (columns, order) in searches.items():
@@ -638,6 +645,9 @@ def db_search(db_path: Path, query: str) -> dict[str, Any]:
             where += f" OR LOWER(mfg_id) IN ({', '.join('?' * len(companies))})"
             params += companies
         res["totals"][table], res[table] = _select(conn, table, "*", where, order, tuple(params))
+        if table == "ble_devices":
+            types = conn.execute(f"SELECT device_type, COUNT(*) FROM {table} WHERE {where} GROUP BY device_type ORDER BY 2 DESC", params)
+            res["ble_types"] = {name or "unknown": count for name, count in types}
     conn.close()
     return res
 
@@ -657,7 +667,7 @@ def db_recent(db_path: Path, hours: float) -> dict[str, Any]:
     conn.row_factory = sqlite3.Row
     res: dict[str, Any] = {"hours": hours, "totals": {}}
     for table, (columns, seen) in queries.items():
-        res["totals"][table], res[table] = _select(conn, table, columns, f"{seen} >= ?", seen, (since,))
+        res["totals"][table], res[table] = _select(conn, table, columns, f"{seen} >= ?", f"{seen} DESC", (since,))
     conn.close()
     return res
 

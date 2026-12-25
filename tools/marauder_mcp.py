@@ -196,7 +196,9 @@ TOOLS: list[dict[str, Any]] = [
     _tool_spec(
         "marauder_query_db",
         "Query synced captures. summary: totals and most seen. recent: last N hours. "
-        "search: match a MAC, name, vendor or type. Lists hold the newest 50; 'totals' counts every match. A null time means the clock was not set when it was recorded.",
+        "search: match a MAC, name, vendor or type. Lists hold up to 50 records: newest first, then undated "
+        "ones by times seen. Don't rank or count from them: 'totals' and 'ble_types' cover every match. "
+        "A null time means the clock was not set when it was recorded.",
         {
             "action": {"type": "string", "enum": ["summary", "recent", "search"]},
             "query": {"type": "string", "description": "For search"},
