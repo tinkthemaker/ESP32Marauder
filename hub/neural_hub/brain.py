@@ -1,8 +1,8 @@
 """The conversation with the model.
 
-It speaks Anthropic's Messages format to either service: Claude directly, or OpenRouter,
-which accepts the same format for the models it carries. Everything after the reply is
-shared, so permission and approval don't depend on the service or the model.
+It speaks Anthropic's Messages format to Claude directly or to OpenRouter, which accepts
+the same format for the models it carries. mistral.py translates it for Mistral. Everything
+after the reply is shared, so permission and approval don't depend on the service or the model.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 import anthropic
 
+from . import mistral
 from .config import Config
 from .lookup import CVE_RE
 from .store import Store
@@ -60,7 +61,9 @@ class Answer:
     menu: str = ""
 
 
-def make_client(config: Config) -> anthropic.Anthropic:
+def make_client(config: Config) -> Any:
+    if config.mistral:
+        return mistral.Client(config.api_key() or "missing")
     if config.openrouter:
         # Never None: the library would then look for an Anthropic key and send it to OpenRouter
         return anthropic.Anthropic(auth_token=config.api_key() or "missing", base_url=OPENROUTER_URL,
@@ -73,6 +76,9 @@ def options(config: Config, request: dict[str, Any]) -> dict[str, Any]:
     output = ({"effort": config.effort} if config.effort else {}) | request.pop("output_config", {})
     if output:
         request["output_config"] = output
+    if config.mistral:
+        request.pop("cache_control", None)
+        return request
     if not config.openrouter:
         # A refused question is retried on a model chosen by Anthropic
         return {"betas": [FALLBACK_BETA], "fallbacks": "default", **request}
@@ -104,18 +110,23 @@ def explain(config: Config, status: int) -> str:
             return "OpenRouter blocked this. The key's spending limit may be used up."
         if status in (404, 503):
             return "OpenRouter has no service for this model that fits the hub's privacy and tool rules."
+    if config.mistral:
+        if status == 402:
+            return "Mistral needs API credit, or a spending limit was reached. Check Billing on its site."
+        if status == 403:
+            return "Mistral blocked this. The account may not include this model."
     return f"{config.service} returned an error ({status}). Try again later."
 
 
 def call(client: Any, config: Config, store: Store, **request: Any) -> Any:
     """One request, with its errors turned into something a person can act on."""
-    if config.openrouter and not config.api_key():
-        raise Offline("There is no OpenRouter key on the Pi yet.")
+    if config.provider != "claude" and not config.api_key():
+        raise Offline(f"There is no {config.service} key on the Pi yet.")
     try:
         response = client.beta.messages.create(model=config.model, max_tokens=MAX_TOKENS, **options(config, request))
-    except anthropic.APIConnectionError as exc:  # Includes timeouts
+    except (anthropic.APIConnectionError, mistral.Unreachable) as exc:  # Includes timeouts
         raise Offline(f"Can't reach {config.service}. Check the Pi's internet.") from exc
-    except anthropic.APIStatusError as exc:
+    except (anthropic.APIStatusError, mistral.Refused) as exc:
         raise Offline(explain(config, exc.status_code)) from exc
     except TypeError as exc:  # The library raises this when it finds no key at all
         if "authentication" not in str(exc):
@@ -123,7 +134,7 @@ def call(client: Any, config: Config, store: Store, **request: Any) -> Any:
         raise Offline("There is no API key on the Pi yet.") from exc
     usage = getattr(response, "usage", None)
     if usage is None or not isinstance(getattr(response, "content", None), list):
-        # OpenRouter can report a failure inside a reply that looks successful
+        # A service can report a failure inside a reply that looks successful
         raise Offline(f"{config.service} sent an unusable reply. Try again.")
     total_in = sum(getattr(usage, k, 0) or 0
                    for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
@@ -161,7 +172,7 @@ class Brain:
             answer = self._ask(question, screen)
         except BaseException as exc:
             del self.messages[kept:]
-            if isinstance(exc.__cause__, anthropic.BadRequestError):
+            if getattr(exc.__cause__, "status_code", None) in (400, 422):
                 self.reset()  # The history itself may be what was refused
             raise
         self._questions += 1

@@ -1,13 +1,13 @@
 # Pi hub
 
 A service for a Raspberry Pi Zero WH that's cabled to the Cardputer. It answers
-questions through Claude (directly or through OpenRouter), runs network checks you approve, and keeps the history.
+questions through Claude, OpenRouter or Mistral, runs network checks you approve, and keeps the history.
 
 **Status:** tested on a PC against a simulated Cardputer, a local stand-in for
-the Claude and OpenRouter services, and real nmap on a private test network. It hasn't
-run on a Pi, with a real Cardputer or against the real Claude, OpenRouter and
-vulners.com services yet. The
-Cardputer needs firmware with the Ask screen (`Space` opens it).
+the Claude, OpenRouter and Mistral services, and real nmap on a private test network.
+Most of the tests have also passed on a Pi Zero WH. It hasn't run there as a service,
+with a real Cardputer, or against the real Claude, OpenRouter, Mistral and vulners.com
+services yet. The Cardputer needs firmware with the Ask screen (`Space` opens it).
 
 ## Try it without a Pi
 
@@ -18,6 +18,7 @@ cd hub
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 export ANTHROPIC_API_KEY=...   # optional; without it, questions report a missing key
 # or: export NEURAL_HUB_PROVIDER=openrouter OPENROUTER_API_KEY=...
+# or: export NEURAL_HUB_PROVIDER=mistral MISTRAL_API_KEY=...
 .venv/bin/python -m neural_hub --simulate --console
 ```
 
@@ -30,7 +31,9 @@ it scans the Wi-Fi network the computer is on, once you've recorded it with `/mi
    newer. In its settings, add a user and your 2.4 GHz Wi-Fi, and turn on SSH. The
    first boot takes several minutes on a Zero.
 2. Make a key for this Pi alone, with a spend limit: a workspace in the Claude
-   Console, or a key with a **Key limit** on OpenRouter.
+   Console, a key with a **Key limit** on OpenRouter, or a key with a limit under
+   **Billing > Limits** in Mistral's Admin Panel. A Mistral key needs a
+   [paid plan or credit](#mistral).
 3. Copy this repository to the Pi and run `sudo bash hub/deploy/install.sh`. It asks
    which service to use, for its key, and whether the e-paper screen is fitted.
 4. Connect the Cardputer to the Pi's USB port (the one not marked PWR) with a
@@ -45,19 +48,19 @@ sudo env NEURAL_HUB_DB=/root/hub-test.db NEURAL_HUB_KEY_FILE=/etc/neural-hub/ant
   venv/bin/python -m neural_hub --console
 ```
 
-For OpenRouter, change the key file to `openrouter_api_key` and add
-`NEURAL_HUB_PROVIDER=openrouter`.
+For another service, change the key file to `openrouter_api_key` or `mistral_api_key`
+and add `NEURAL_HUB_PROVIDER=openrouter` or `NEURAL_HUB_PROVIDER=mistral`.
 
-## Claude or OpenRouter
+## Claude, OpenRouter or Mistral
 
-Set `NEURAL_HUB_PROVIDER` to `claude` (the default) or `openrouter` in
+Set `NEURAL_HUB_PROVIDER` to `claude` (the default), `openrouter` or `mistral` in
 `/etc/neural-hub/settings.env`, then run `install.sh` again. Each service keeps its
 own key file, so switching back needs no new key.
 
 The permission records, the approval screen and the checks on every tool call are the
-hub's own code. They're the same for both services and for every model.
+hub's own code. They're the same for every service and every model.
 
-On OpenRouter:
+### OpenRouter
 
 - The default is `anthropic/claude-opus-5.6`. `NEURAL_HUB_MODEL` picks another. It has
   to support tools, and reports also need structured output. OpenRouter only
@@ -72,6 +75,25 @@ On OpenRouter:
   [zero retention](https://openrouter.ai/docs/guides/features/zdr), turn it on in your
   OpenRouter settings and choose a model that allows it. Claude Opus 5.6 needs 30 days.
 - A question that Claude refuses isn't retried on another model, as it is directly.
+
+### Mistral
+
+- The default is [Mistral Large 4](https://docs.mistral.ai/models/mistral-large-4-0)
+  (`mistral-large-4-0`), at $0.70 in and $2.10 out per million tokens in December 2026.
+  `NEURAL_HUB_MODEL` picks another that supports function calling and structured output.
+- A key from a free account can be created, but its questions fail:
+  [free mode has no API use](https://docs.mistral.ai/admin/billing-usage/usage-limits).
+  Turn on pay-as-you-go with prepaid credit, or use a Pro, Max or Team plan. The
+  Cardputer says when credit is the problem.
+- Mistral may train on what you send unless you
+  [opt out](https://help.mistral.ai/en/articles/455207-can-i-opt-out-of-my-input-or-output-data-being-used-for-training):
+  Admin Panel > Privacy, then turn off **Anonymous improvement data** for the API. The
+  switch for Vibe is a separate one. Do this before the first check, because the hub
+  can't set it or see it.
+- After that, Mistral [keeps requests for 30 days](https://legal.mistral.ai/terms/privacy-policy/)
+  to look for abuse, unless it has granted your account zero retention.
+- It uses Mistral's own message format, translated in `mistral.py` with nothing extra to
+  install.
 
 ## E-paper status screen (optional)
 
@@ -116,8 +138,8 @@ permission would then last longer than intended, so check the date on the visit 
 ## Settings
 
 Environment variables, or lines in `settings.env` on the Pi: `NEURAL_HUB_PROVIDER`
-(`claude`), `NEURAL_HUB_MODEL` (Claude Opus 5.6; Anthropic keeps its requests for 30
-days), `NEURAL_HUB_EFFORT` (`medium` on Claude), `NEURAL_HUB_DEVICE`
+(`claude`), `NEURAL_HUB_MODEL` (Claude Opus 5.6, or Mistral Large 4 on Mistral;
+Anthropic keeps Opus 5.6 requests for 30 days), `NEURAL_HUB_EFFORT` (`medium` on those two), `NEURAL_HUB_DEVICE`
 (`auto`), `NEURAL_HUB_DISPLAY` (`off`), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
 
 ## Tests

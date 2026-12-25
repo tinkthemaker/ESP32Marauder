@@ -30,8 +30,8 @@ against each other in a simulator. Nothing is flashed.
 - Known vulnerabilities come from a version lookup. IDs Claude adds itself are
   removed.
 - A scan works without internet. Its report waits, and is finished later.
-- The model comes from Claude directly or through OpenRouter, set on the Pi. Both use
-  the same message format and the same code after the reply, so these rules don't
+- The model comes from Claude directly, through OpenRouter or from Mistral, set on the
+  Pi. Mistral's format is translated at the edge. All use the same code after the reply, so these rules don't
   depend on the service or the model.
 - The optional e-paper screen is a separate service that reads a status file. It can't
   ask the hub for anything, and the hub doesn't depend on it.

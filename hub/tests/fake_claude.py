@@ -17,7 +17,7 @@ def tool(name, stop="tool_use", **values):
 
 class FakeClaude:
     def __init__(self, *replies):
-        self.replies, self.requests, self.status = list(replies), [], 200
+        self.replies, self.requests, self.status, self.headers = list(replies), [], 200, {}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -34,11 +34,11 @@ class FakeClaude:
                         reply = item
                     else:
                         content, stop = item() if callable(item) else item
-                        reply = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
-                                 "content": content, "stop_reason": stop, "stop_sequence": None,
-                                 "usage": {"input_tokens": 10, "output_tokens": 5}}
+                        reply = outer.reply(body, content, stop)
                 data = json.dumps(reply).encode()
                 self.send_response(outer.status)
+                for name, value in outer.headers.items():
+                    self.send_header(name, value)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(data)))
                 self.end_headers()
@@ -51,6 +51,11 @@ class FakeClaude:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.client = anthropic.Anthropic(api_key="test", max_retries=0, base_url=self.url)
+
+    def reply(self, body, content, stop):
+        return {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+                "content": content, "stop_reason": stop, "stop_sequence": None,
+                "usage": {"input_tokens": 10, "output_tokens": 5}}
 
     def close(self):
         self.server.shutdown()

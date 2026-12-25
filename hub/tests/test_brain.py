@@ -7,14 +7,16 @@ from pathlib import Path
 from unittest import mock
 
 from neural_hub import brain as brain_module
+from neural_hub import mistral
 from neural_hub.brain import Brain, Declined, Offline, make_client
 from neural_hub.config import Config
-from neural_hub.report import checked, coverage, write_report
+from neural_hub.report import SCHEMA, checked, coverage, write_report
 from neural_hub.scanner import Scanner, parse_nmap
 from neural_hub.store import Store
 from neural_hub.tools import CHANGING, READING, TOOLS, Toolbox
 
 from .fake_claude import FakeClaude, text, tool
+from .fake_mistral import FakeMistral
 from .test_permission import HOME, visit
 from .test_scanner import SSH, FakeNmap, host, xml
 
@@ -42,6 +44,7 @@ class FakeLink:
 
 class BrainTests(unittest.TestCase):
     config = Config(provider="claude")
+    fake = FakeClaude
 
     def setUp(self):
         self.link, self.store = FakeLink(), Store(":memory:")
@@ -57,7 +60,7 @@ class BrainTests(unittest.TestCase):
         return self.allow
 
     def brain(self, *replies):
-        self.claude = FakeClaude(*replies)
+        self.claude = self.fake(*replies)
         self.addCleanup(self.claude.close)
         return Brain(self.client(), self.config, self.store, self.tools)
 
@@ -73,7 +76,10 @@ class BrainTests(unittest.TestCase):
         self.check_request(first)
         self.assertNotIn("tool_choice", first)
         self.assertEqual(third["messages"][: len(second["messages"])], second["messages"])
-        self.assertIn('"count":3', second["messages"][2]["content"][0]["content"])
+        self.assertIn('"count":3', self.tool_result(second["messages"][-1]))
+
+    def tool_result(self, message):
+        return message["content"][0]["content"]
 
     def check_request(self, request):
         self.assertEqual((request["model"], request["fallbacks"], request["output_config"], request["auth"]),
@@ -176,7 +182,8 @@ class BrainTests(unittest.TestCase):
             brain.ask("second")
         self.claude.status = 200
         self.assertEqual(brain.ask("second").text, "Two.")
-        self.assertEqual(len(self.claude.requests[-1]["messages"]), 1)
+        self.assertEqual([m["content"].split("] ")[-1] for m in self.claude.requests[-1]["messages"]
+                          if m["role"] == "user"], ["second"])
 
     def test_endless_tool_use_ends(self):
         with self.assertRaisesRegex(Declined, "too many steps"):
@@ -238,6 +245,127 @@ class OtherModelTests(OpenRouterTests):
             self.brain(text("", "refusal")).ask("hi")
 
 
+class MistralTests(BrainTests):
+    """And again for Mistral, whose own format is translated in both directions."""
+
+    config = Config(provider="mistral")
+    fake = FakeMistral
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, {
+            "MISTRAL_API_KEY": "mi-key", "ANTHROPIC_API_KEY": "private", "OPENROUTER_API_KEY": "private"}))
+
+    def client(self, retries=0):
+        return mistral.Client(self.config.api_key(), self.claude.url, max_retries=retries)
+
+    def tool_result(self, message):
+        self.assertEqual((message["role"], message["name"], message["tool_call_id"]), ("tool", "alerts", "call00001"))
+        return message["content"]
+
+    def check_request(self, request):
+        self.assertEqual((request["path"], request["auth"], request["key"], request["beta"]),
+                         ("/v1/chat/completions", "Bearer mi-key", None, None))
+        self.assertEqual((request["model"], request["reasoning_effort"]), ("mistral-large-4-0", "medium"))
+        self.assertEqual([m["role"] for m in request["messages"]], ["system", "user"])
+        self.assertEqual({t["function"]["name"] for t in request["tools"]}, {t["name"] for t in TOOLS})
+        self.assertFalse({"system", "output_config", "cache_control", "fallbacks", "betas"} & set(request))
+
+    def test_make_client_goes_to_mistral_with_its_own_key(self):
+        client = make_client(self.config)
+        self.assertEqual((client._url, client._key), ("https://api.mistral.ai", "mi-key"))
+
+    def test_without_its_key_nothing_is_sent(self):
+        brain = self.brain(text("Hi."))
+        del os.environ["MISTRAL_API_KEY"]
+        with self.assertRaisesRegex(Offline, "no Mistral key"):
+            brain.ask("hi")
+        self.assertEqual(self.claude.requests, [])
+
+    def test_its_reasoning_is_sent_back_and_never_shown(self):
+        brain = self.brain(text("One."), text("Two."))
+        self.assertEqual(brain.ask("first").text, "One.")
+        brain.ask("second")
+        kept = self.claude.requests[1]["messages"][2]
+        self.assertEqual([c["type"] for c in kept["content"]], ["thinking", "text"])
+        self.assertNotIn("tool_calls", kept)
+
+    def test_several_calls_in_one_reply_each_get_an_answer(self):
+        both = tool("alerts")[0] + tool("watchlist")[0]
+        brain = self.brain((both, "tool_use"), text("Done."))
+        with mock.patch.object(FakeMistral, "reply", autospec=True, side_effect=self.distinct_ids(FakeMistral.reply)):
+            brain.ask("look")
+        results = [m for m in self.claude.requests[1]["messages"] if m["role"] == "tool"]
+        self.assertEqual([(m["tool_call_id"], m["name"]) for m in results], [("a", "alerts"), ("b", "watchlist")])
+
+    @staticmethod
+    def distinct_ids(reply):
+        def change(*args):
+            made = reply(*args)
+            for call, name in zip(made["choices"][0]["message"]["tool_calls"] or [], "ab"):
+                call["id"] = name
+            return made
+        return change
+
+    def raw(self, message, finish="stop"):
+        return {"model": "m", "choices": [{"message": message, "finish_reason": finish}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+    def test_broken_replies_do_nothing(self):
+        self.allow = True
+        self.store.add_network(visit())
+        call = {"id": "a", "function": {"name": "check_network", "arguments": '{"profile":"devices","why":"x"}'}}
+        for reply in ({}, {"choices": []}, self.raw(None), self.raw({"content": 5}), self.raw({"content": "x"}, "odd"),
+                      self.raw({"content": ["x"]}), self.raw({"content": "", "tool_calls": [{}]}, "tool_calls"),
+                      self.raw({"content": ""}, "tool_calls"), self.raw({"content": "", "tool_calls": [call]}, "error"),
+                      self.raw({"content": "", "tool_calls": [call]}, "stop")):
+            brain = self.brain(reply)
+            with self.assertRaises((Offline, Declined), msg=reply):
+                brain.ask("hi")
+            self.assertEqual(brain.messages, [])
+        self.assertEqual((self.asked, self.nmap.calls), ([], []))
+
+    def test_unreadable_arguments_are_refused_by_the_toolbox(self):
+        self.allow = True
+        self.store.add_network(visit())
+        for arguments in ('{"profile":', '["devices"]', 'null', 7):
+            call = {"id": "a", "function": {"name": "check_network", "arguments": arguments}}
+            brain = self.brain(self.raw({"content": "", "tool_calls": [call]}, "tool_calls"), text("Sorry."))
+            self.assertEqual(brain.ask("check").text, "Sorry.")
+            self.assertEqual(self.claude.requests[1]["messages"][-1]["content"], "Wrong arguments")
+        self.assertEqual((self.asked, self.nmap.calls), ([], []))
+
+    def test_its_own_problems_are_explained(self):
+        brain = self.brain()
+        for status, words in ((402, "credit"), (403, "account"), (422, "422")):
+            self.claude.status = status
+            with self.assertRaisesRegex(Offline, words):
+                brain.ask("hi")
+
+    def test_a_redirect_never_carries_the_key_away(self):
+        brain = self.brain()
+        other = FakeMistral(text("Hi."))
+        self.addCleanup(other.close)
+        for status in (302, 307, 308):
+            self.claude.status, self.claude.headers = status, {"Location": other.url}
+            with self.assertRaisesRegex(Offline, str(status)):
+                brain.ask("hi")
+        self.assertEqual(other.requests, [])
+
+    def test_a_busy_service_is_tried_once_more(self):
+        self.brain(text("Hi."))
+        self.claude.status, self.claude.headers = 429, {"Retry-After": "600"}
+        waits = []
+
+        def wait(seconds):
+            waits.append(seconds)
+            self.claude.status = 200
+
+        with mock.patch.object(mistral.time, "sleep", wait):
+            self.assertEqual(Brain(self.client(1), self.config, self.store, self.tools).ask("hi").text, "Hi.")
+        self.assertEqual((waits, len(self.claude.requests)), ([10], 2))
+
+
 class ConfigTests(unittest.TestCase):
     def test_each_service_reads_only_its_own_key(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -246,14 +374,25 @@ class ConfigTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": folder}, clear=True):
                 self.assertEqual(Config(provider="claude").api_key(), "a")
                 self.assertIsNone(Config(provider="openrouter").api_key())
+                self.assertIsNone(Config(provider="mistral").api_key())
+                Path(folder, "mistral_api_key").write_text("m\n")
+                self.assertEqual(Config(provider="mistral").api_key(), "m")
+                self.assertEqual(Config(provider="claude").api_key(), "a")
 
     def test_names_follow_the_model(self):
         for provider, model, name in (("claude", "", "Claude"), ("openrouter", "", "Claude"),
                                       ("openrouter", "~anthropic/claude-haiku-latest", "Claude"),
-                                      ("openrouter", "example/claude-like", "The AI")):
+                                      ("openrouter", "example/claude-like", "The AI"),
+                                      ("mistral", "", "Mistral"), ("mistral", "mistral-large-latest", "Mistral"),
+                                      ("mistral", "zai-glm-5-3", "The AI")):
             self.assertEqual(Config(provider=provider, model=model).ai, name)
-        with self.assertRaisesRegex(ValueError, "claude or openrouter"):
+        with self.assertRaisesRegex(ValueError, "claude, openrouter, mistral"):
             Config(provider="other")
+
+    def test_effort_is_set_only_where_it_is_known_to_work(self):
+        for provider, model, effort in (("mistral", "", "medium"), ("mistral", "ministral-8b-latest", ""),
+                                        ("openrouter", "example/model-1", "")):
+            self.assertEqual(Config(provider=provider, model=model).effort, effort)
 
 
 def finding(**changes):
@@ -290,6 +429,22 @@ class ReportTests(unittest.TestCase):
         for _ in range(4):
             with self.assertRaises(Declined):
                 write_report(claude.client, Config(), store, tools, self.scan)
+
+    def test_a_report_from_mistral(self):
+        fake = FakeMistral(text(json.dumps({"findings": [finding()]})), text("cut", "max_tokens"))
+        self.addCleanup(fake.close)
+        store = Store(":memory:")
+        self.addCleanup(store.close)
+        tools, client = Toolbox(None, store, Scanner(store), None), mistral.Client("k", fake.url, max_retries=0)
+        with mock.patch.dict(os.environ, {"MISTRAL_API_KEY": "k"}):
+            report = write_report(client, Config(provider="mistral"), store, tools, self.scan)
+            with self.assertRaises(Declined):
+                write_report(client, Config(provider="mistral"), store, tools, self.scan)
+        self.assertEqual((report["by"], len(report["findings"])), ("Mistral", 1))
+        request = fake.requests[0]
+        self.assertEqual(request["response_format"]["json_schema"]["schema"], SCHEMA)
+        self.assertNotIn("tools", request)
+        self.assertNotIn("DD:EE", json.dumps(request))
 
     def test_incomplete_checks_say_so(self):
         note = coverage({"outcome": "stopped: Permission for this network has ended", "profile": "services", "vulns": None})

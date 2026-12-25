@@ -23,19 +23,21 @@ cp -r "$here/neural_hub" /opt/neural-hub/
 install -d -m 700 /etc/neural-hub
 settings=/etc/neural-hub/settings.env
 if [ ! -f "$settings" ]; then
-  read -rp "Use Claude directly, or through OpenRouter? [claude/openrouter] " provider
-  case "${provider:-claude}" in claude|openrouter) ;; *) echo "Type claude or openrouter." >&2; exit 1;; esac
+  read -rp "Which AI service is your key from? [claude/openrouter/mistral] " provider
+  case "${provider:-claude}" in claude|openrouter|mistral) ;; *) echo "Type claude, openrouter or mistral." >&2; exit 1;; esac
   install -m 600 "$here/deploy/settings.env" "$settings"
   sed -i "s/^NEURAL_HUB_PROVIDER=.*/NEURAL_HUB_PROVIDER=${provider:-claude}/" "$settings"
   read -rp "Is a Waveshare 2.13 inch V2 e-paper screen fitted? [y/N] " screen
   case "$screen" in y|Y|yes) sed -i "s/^NEURAL_HUB_DISPLAY=.*/NEURAL_HUB_DISPLAY=waveshare-2.13-v2/" "$settings";; esac
 fi
 
-# Each service has its own key file. The unused one stays empty.
-(umask 077; touch /etc/neural-hub/anthropic_api_key /etc/neural-hub/openrouter_api_key)
+# Each service has its own key file. The unused ones stay empty.
+(umask 077; touch /etc/neural-hub/anthropic_api_key /etc/neural-hub/openrouter_api_key /etc/neural-hub/mistral_api_key)
 name=Claude key_file=/etc/neural-hub/anthropic_api_key
 if grep -Eq '^NEURAL_HUB_PROVIDER="?openrouter"?[[:space:]]*$' "$settings"; then
   name=OpenRouter key_file=/etc/neural-hub/openrouter_api_key
+elif grep -Eq '^NEURAL_HUB_PROVIDER="?mistral"?[[:space:]]*$' "$settings"; then
+  name=Mistral key_file=/etc/neural-hub/mistral_api_key
 fi
 if [ ! -s "$key_file" ]; then
   read -rsp "$name API key for this Pi (it won't be shown): " key; echo

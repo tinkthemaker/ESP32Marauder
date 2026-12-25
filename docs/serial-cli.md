@@ -85,7 +85,7 @@ Monitor, stop when you press `X` or `H`.
 ### Ask
 
 `Space` opens a page to type on. `Enter` sends the question to Claude, or the model
-you chose on OpenRouter, through the Pi hub, and `Tab` moves to the tools that fit the words you typed. Attacks, erasing and
+you chose on OpenRouter or Mistral, through the Pi hub, and `Tab` moves to the tools that fit the words you typed. Attacks, erasing and
 updates are never in that list. Without the Pi the list still works, and `Enter`
 saves the question for later.
 
