@@ -103,12 +103,7 @@ void NeuralCore::RunSetup() {
   #endif
 
   #ifdef MARAUDER_CARDPUTER
-    if (settings_obj.loadSetting<bool>("AgentHud")) {
-      hud_active = true;
-      hud_needs_full_redraw = true;
-      renderHud(true);
-    }
-    playChime();
+    playChime(); // The Home screen is up. The HUD opens when something runs.
   #endif
 }
 
@@ -125,14 +120,18 @@ void NeuralCore::main(uint32_t currentTime) {
     }
   #endif
 
-  if (hud_active) {
+  #ifdef MARAUDER_CARDPUTER
+    trackRunState(currentTime);
+  #endif
+
+  if (ownsScreen()) {
     #ifdef HAS_SCREEN
       if (display_obj.display_buffer != nullptr && display_obj.display_buffer->size() > 0) {
         display_obj.display_buffer->clear();
         display_obj.printing = false;
       }
     #endif
-    if (currentTime - last_hud_ms >= 1000) {
+    if (hud_active && currentTime - last_hud_ms >= 1000) {
       renderHud(false);
       last_hud_ms = currentTime;
     }
@@ -740,7 +739,12 @@ bool NeuralCore::runProfile(const String& raw_name) {
   name.trim();
   name.toLowerCase();
 
-  if (!mission_stepping) stopMission(); // Picking a profile replaces any mission
+  if (!mission_stepping) {
+    stopMission(); // Picking a profile replaces any mission
+    #ifdef MARAUDER_CARDPUTER
+      run_start_ms = millis();
+    #endif
+  }
   if (name != "stealth") setStealth(false);
 
   if (name == "patrol") {
@@ -778,6 +782,10 @@ bool NeuralCore::runProfile(const String& raw_name) {
     strlcpy(active_profile, "WARDRIVE", sizeof(active_profile));
     enablePcapSaving();
     cli_obj.runCommand("wardrive");
+    #ifdef MARAUDER_CARDPUTER
+      // Without a GPS module nothing starts
+      if (!wifi_scan_obj.scanning()) strlcpy(active_profile, "IDLE", sizeof(active_profile));
+    #endif
     playBeep();
     return true;
   }
@@ -1063,6 +1071,98 @@ void NeuralCore::setHudActive(bool active) {
   #endif
 }
 
+bool NeuralCore::isProfileRunning() const {
+  return mission_active || (strcmp(active_profile, "IDLE") != 0 && wifi_scan_obj.scanning());
+}
+
+bool NeuralCore::ownsScreen() const {
+  #ifdef MARAUDER_CARDPUTER
+    return hud_active || isProfileRunning();
+  #else
+    return hud_active;
+  #endif
+}
+
+#ifdef MARAUDER_CARDPUTER
+
+// Opens the running screen when a run starts, closes it when the run ends, and
+// redraws after a new scan has drawn its own title over the screen.
+void NeuralCore::trackRunState(uint32_t currentTime) {
+  (void)currentTime;
+  const bool running = isProfileRunning();
+  const uint8_t scan_mode = wifi_scan_obj.currentScanMode;
+
+  if (running && !was_running) {
+    if (!hud_active && settings_obj.loadSetting<bool>("AgentHud")) openLiveView();
+    else menu_function_obj.repaint();
+  } else if (!running && was_running) {
+    if (wifi_scan_obj.scanning()) {
+      // Another tool took over and has drawn its own screen
+      if (hud_active) menu_function_obj.repaint();
+    } else if (hud_active && !isBjornConnected()) {
+      hud_active = false;
+      menu_function_obj.goHome();
+    } else {
+      menu_function_obj.repaint();
+    }
+  } else if (scan_mode != last_scan_mode && ownsScreen()) {
+    menu_function_obj.repaint();
+  }
+  was_running = running;
+  last_scan_mode = scan_mode;
+}
+
+bool NeuralCore::hasLiveView() const {
+  return isProfileRunning() || isBjornConnected();
+}
+
+void NeuralCore::openLiveView() {
+  hud_active = true;
+  renderHud(true);
+}
+
+bool NeuralCore::startFromMenu(const char* profile) {
+  runProfile(profile);
+  if (!isProfileRunning()) return false;
+  openLiveView();
+  return true;
+}
+
+void NeuralCore::stopRun() {
+  stopMission();
+  if (wifi_scan_obj.scanning()) cli_obj.runCommand("stopscan");
+}
+
+bool NeuralCore::toggleMute() {
+  const bool muted = !settings_obj.loadSetting<bool>("StealthAudio");
+  setAudioMuted(muted);
+  if (!muted) playBeep();
+  return muted;
+}
+
+void NeuralCore::blankScreen() {
+  backlight_blanked = true;
+  backlightOff();
+}
+
+bool NeuralCore::handleBlankedKey(CardputerMenu::Key key) {
+  using CardputerMenu::Key;
+  if (!backlight_blanked || key == Key::None) return false;
+  if (stealth_active) {
+    // Easy to bump in a pocket, so only B wakes it. X still stops it.
+    if (key == Key::Stop) return false;
+    if (key != Key::Screen) return true;
+  }
+  backlight_blanked = false;
+  backlightOn();
+  menu_function_obj.repaint();
+  return true;
+}
+
+bool NeuralCore::isPatrolAutorun() const {
+  return settings_obj.loadSetting<String>("AutorunCmd") == NM_PATROL_AUTORUN;
+}
+
 // Start patrol at power-on. Leaves any other autorun command alone.
 void NeuralCore::togglePatrolAutorun() {
   const String current = settings_obj.loadSetting<String>("AutorunCmd");
@@ -1074,50 +1174,124 @@ void NeuralCore::togglePatrolAutorun() {
   playBeep();
 }
 
-void NeuralCore::handleHudKeys(uint32_t now) {
-  #if defined(HAS_SCREEN) && defined(MARAUDER_CARDPUTER)
-    marauder_keyboard.updateKeyList();
-    marauder_keyboard.updateKeysState();
-
-    if (now - last_key_ms < 220) return;
-
-    auto hit = [&](char c) {
-      if (marauder_keyboard.isKeyPressed(c)) {
-        last_key_ms = now;
-        return true;
-      }
-      return false;
-    };
-
-    if (hit('1')) { runProfile("probe"); renderHud(false); }
-    else if (hit('2')) { runProfile("ble"); renderHud(false); }
-    else if (hit('3')) { runProfile("watchdog"); renderHud(false); }
-    else if (hit('4')) { runProfile("wardrive"); renderHud(false); }
-    else if (hit('5')) { runProfile("patrol"); renderHud(false); }
-    else if (hit('a') || hit('A')) { togglePatrolAutorun(); renderHud(false); }
-    else if (hit('x') || hit('X') || hit(KEY_ENTER)) {
-      stopMission();
-      if (wifi_scan_obj.scanning()) cli_obj.runCommand("stopscan");
+void NeuralCore::handleHudKey(CardputerMenu::Key key) {
+  using CardputerMenu::Key;
+  switch (key) {
+    case Key::Stop:
+      stopRun();
       playBeep();
+      hud_active = false;
+      menu_function_obj.goHome();
+      break;
+    case Key::Mute:
+      toggleMute();
       renderHud(false);
+      break;
+    case Key::Screen:
+      blankScreen();
+      break;
+    case Key::Home:
+    case Key::Back:
+      hud_active = false;
+      menu_function_obj.goHome();
+      break;
+    default:
+      break;
+  }
+}
+
+bool NeuralCore::currentNotice(char* text, size_t size, bool& alert) const {
+  const uint32_t now = millis();
+  alert = last_alert_ms > 0 && now - last_alert_ms < 10000;
+  if (alert) snprintf(text, size, "! %s", last_alert_text);
+  else if (message_text[0] && now - message_ms < 60000) snprintf(text, size, "> %s", message_text);
+  else return false;
+  return true;
+}
+
+const char* NeuralCore::profileLabel(const char* profile) {
+  if (strcasecmp(profile, "PROBE") == 0) return "Wi-Fi devices";
+  if (strcasecmp(profile, "BLE") == 0) return "Bluetooth";
+  if (strcasecmp(profile, "WATCHDOG") == 0) return "Deauth alarm";
+  if (strcasecmp(profile, "WARDRIVE") == 0) return "Wardrive";
+  if (strcasecmp(profile, "STEALTH") == 0) return "Stealth";
+  return "Listening";
+}
+
+const char* NeuralCore::liveTitle() const {
+  if (patrol_active) return "Patrol";
+  if (mission_active) return "Mission";
+  if (isProfileRunning()) return profileLabel(active_profile);
+  return wifi_scan_obj.scanning() ? "Scan" : "Not running";
+}
+
+bool NeuralCore::isRunningProfile(const char* name) const {
+  if (!isProfileRunning()) return false;
+  if (mission_active) return patrol_active && strcmp(name, "patrol") == 0;
+  return strcasecmp(name, active_profile) == 0;
+}
+
+void NeuralCore::fillLiveStatus(CardputerUI::LiveStatus& s) const {
+  s = {};
+  const uint32_t now = millis();
+  const bool scanning = wifi_scan_obj.scanning();
+  strlcpy(s.title, liveTitle(), sizeof(s.title));
+  s.running = isProfileRunning() || scanning;
+  s.progress = -1;
+
+  if (mission_active) {
+    const uint32_t elapsed = now - mission_step_start_ms;
+    const uint32_t duration = mission_steps[mission_step_idx].duration_ms;
+    snprintf(s.now, sizeof(s.now), "Now: %s (%u of %u)", profileLabel(active_profile),
+             (unsigned)mission_step_idx + 1, (unsigned)mission_step_count);
+    const uint32_t left = elapsed < duration ? (duration - elapsed) / 1000UL : 0;
+    snprintf(s.clock, sizeof(s.clock), "%lus", (unsigned long)left);
+    s.progress = elapsed < duration ? (int8_t)(elapsed / (duration / 100UL)) : 100;
+  } else if (s.running) {
+    if (strcmp(active_profile, "WATCHDOG") == 0)
+      snprintf(s.now, sizeof(s.now), "Channel %u, deauths: %lu",
+               (unsigned)wifi_scan_obj.set_channel, (unsigned long)deauth_total);
+    else if (strcmp(active_profile, "BLE") == 0)
+      strlcpy(s.now, "Listening", sizeof(s.now));
+    else
+      snprintf(s.now, sizeof(s.now), "Listening on channel %u", (unsigned)wifi_scan_obj.set_channel);
+    const uint32_t seconds = (now - run_start_ms) / 1000UL;
+    snprintf(s.clock, sizeof(s.clock), "%lu:%02lu", (unsigned long)(seconds / 60 % 10000),
+             (unsigned long)(seconds % 60));
+  } else {
+    strlcpy(s.now, "Pick something in Monitor", sizeof(s.now));
+  }
+
+  s.networks = access_points ? access_points->size() : 0;
+  s.clients = stations ? stations->size() : 0;
+  s.probes = probe_req_ssids ? probe_req_ssids->size() : 0;
+  s.bluetooth = ble_devices ? ble_devices->size() : 0;
+
+  if (!currentNotice(s.alert, sizeof(s.alert), s.alerting)) {
+    if (last_alert_device >= 0) {
+      const NeuralAlertDevice& d = alert_devices[last_alert_device];
+      snprintf(s.alert, sizeof(s.alert), "Last alert: %.20s (%lux)", d.key, (unsigned long)d.count);
+    } else {
+      strlcpy(s.alert, "Last alert: none", sizeof(s.alert));
     }
-    else if (hit('m') || hit('M')) {
-      setAudioMuted(!settings_obj.loadSetting<bool>("StealthAudio"));
-      if (!isAudioMuted()) playBeep();
-      renderHud(false);
-    }
-    else if (hit('b') || hit('B')) {
-      backlight_blanked = !backlight_blanked;
-      if (backlight_blanked) backlightOff();
-      else { backlightOn(); hud_needs_full_redraw = true; renderHud(true); }
-    }
-    else if (hit('h') || hit('H') || hit('`') || hit(KEY_BACKSPACE)) {
-      setHudActive(false);
-    }
-  #else
-    (void)now;
+  }
+
+  #ifdef HAS_SD
+    if (!sd_obj.supported) strlcpy(s.saving, "No SD card", sizeof(s.saving));
+    else if (sd_free_mb < 16) snprintf(s.saving, sizeof(s.saving), "SD nearly full: %lu MB", (unsigned long)sd_free_mb);
+    else if (s.running && (ble_log_active || settings_obj.loadSetting<bool>("SavePCAP")))
+      strlcpy(s.saving, "Saving to SD", sizeof(s.saving));
+    else strlcpy(s.saving, "Not saving", sizeof(s.saving));
+  #endif
+  strlcpy(s.sound, isAudioMuted() ? "Sound off" : "Sound on", sizeof(s.sound));
+
+  s.battery = -1;
+  #ifdef HAS_BATTERY
+    s.battery = battery_obj.battery_level;
   #endif
 }
+
+#endif
 
 void NeuralCore::updateBjornTelemetry(uint16_t lan_hosts, uint16_t alive_hosts,
                                       uint16_t open_ports, uint16_t alerts,
@@ -1162,7 +1336,7 @@ String NeuralCore::bjornStatusJson() const {
 
 void NeuralCore::renderHud(bool force) {
   #if defined(HAS_SCREEN) && defined(MARAUDER_CARDPUTER)
-    if (!hud_active || backlight_blanked) return;
+    if (!hud_active || backlight_blanked || menu_function_obj.isHelpOpen()) return;
     auto& tft = display_obj.tft;
 
     tft.setFreeFont(NULL);
@@ -1199,9 +1373,8 @@ void NeuralCore::renderHud(bool force) {
         tft.setCursor(126, 39);
         tft.print("CARDPUTER RF");
 
-        tft.setTextColor(NM_DIM, NM_BG);
-        tft.setCursor(2, 124);
-        tft.print("1PRB 2BLE 3WDG 4WRD 5PATROL XSTOP HMENU");
+        static const CardputerUI::Chip chips[] = {{"X", "Stop"}, {"H", "Home"}, {"M", "Mute"}, {"B", "Screen"}};
+        CardputerUI::footer(tft, chips, 4);
 
         hud_cache.reset();
         hud_needs_full_redraw = false;
@@ -1349,167 +1522,10 @@ void NeuralCore::renderHud(bool force) {
       return;
     }
 
-    if (force || hud_needs_full_redraw) {
-      tft.fillScreen(NM_BG);
-      tft.fillRect(0, 0, SCREEN_WIDTH, 16, NM_DARK);
-      tft.setTextColor(NM_GOLD, NM_DARK);
-      tft.setCursor(4, 4);
-      tft.print("NEURAL MARAUDER");
-
-      tft.drawFastHLine(0, 16, SCREEN_WIDTH, NM_DIM);
-      tft.drawFastHLine(0, 35, SCREEN_WIDTH, NM_DIM);
-      tft.drawFastHLine(0, 86, SCREEN_WIDTH, NM_DIM);
-      tft.drawFastHLine(0, 102, SCREEN_WIDTH, NM_DIM);
-      tft.drawFastHLine(0, 120, SCREEN_WIDTH, NM_DIM);
-
-      tft.setTextColor(NM_DIM, NM_BG);
-      tft.setCursor(2, 124);
-      tft.print("1PRB 2BLE 3WDG 4WRD 5PATROL XSTOP HMENU");
-
-      hud_cache.reset();
-      hud_needs_full_redraw = false;
-    }
-
-    // Top bar battery / USB (opaque overwrite, no fillRect)
-    int bat = -1;
-    #ifdef HAS_BATTERY
-      bat = battery_obj.battery_level;
-    #endif
-    if (bat != hud_cache.bat) {
-      hud_cache.bat = bat;
-      tft.setTextColor(bat >= 0 && bat <= 25 ? NM_RED : NM_AMBER, NM_DARK);
-      tft.setCursor(150, 4);
-      if (bat >= 0) tft.printf("USB BAT:%3d%%", bat);
-      else tft.print("USB READY   ");
-    }
-
-    // Mode / mission row
-    char mode_buf[28];
-    uint16_t mode_color = NM_AMBER;
-    if (mission_active) {
-      uint32_t el = millis() - mission_step_start_ms;
-      uint32_t dur = mission_steps[mission_step_idx].duration_ms;
-      uint32_t rem = (el < dur) ? (dur - el) / 1000UL : 0;
-      mode_color = NM_GOLD;
-      snprintf(mode_buf, sizeof(mode_buf), "%s %u/%u %s %lus            ",
-               patrol_active ? "PATROL" : "MISSION", (unsigned)mission_step_idx + 1,
-               (unsigned)mission_step_count, active_profile, (unsigned long)rem);
-    } else if (wifi_scan_obj.scanning()) {
-      mode_color = NM_GOLD;
-      snprintf(mode_buf, sizeof(mode_buf), "ACTIVE: %-18s", active_profile);
-    } else {
-      snprintf(mode_buf, sizeof(mode_buf), "STATE : IDLE              ");
-    }
-    mode_buf[26] = '\0';
-    if (strcmp(mode_buf, hud_cache.mode_line) != 0) {
-      strlcpy(hud_cache.mode_line, mode_buf, sizeof(hud_cache.mode_line));
-      tft.setTextColor(mode_color, NM_BG);
-      tft.setCursor(4, 22);
-      tft.print(mode_buf);
-    }
-
-    uint8_t ch = wifi_scan_obj.set_channel;
-    if (ch != hud_cache.ch) {
-      hud_cache.ch = ch;
-      tft.setTextColor(NM_DIM, NM_BG);
-      tft.setCursor(182, 22);
-      tft.printf("CH:%02u  ", (unsigned)ch);
-    }
-
-    // Telemetry 2x2 grid (only redraw rows whose values changed)
-    int ap_n = access_points ? access_points->size() : 0;
-    int sta_n = stations ? stations->size() : 0;
-    int prb_n = probe_req_ssids ? probe_req_ssids->size() : 0;
-    int ble_n = ble_devices ? ble_devices->size() : 0;
-
-    if (ap_n != hud_cache.ap || sta_n != hud_cache.sta) {
-      hud_cache.ap = ap_n;
-      hud_cache.sta = sta_n;
-      tft.setTextColor(NM_AMBER, NM_BG);
-      tft.setCursor(4, 41);
-      tft.printf("APs   : %-5d   STAs  : %-5d", ap_n, sta_n);
-    }
-    if (prb_n != hud_cache.probe || ble_n != hud_cache.ble) {
-      hud_cache.probe = prb_n;
-      hud_cache.ble = ble_n;
-      tft.setTextColor(NM_AMBER, NM_BG);
-      tft.setCursor(4, 55);
-      tft.printf("PROBES: %-5d   BLE   : %-5d", prb_n, ble_n);
-    }
-    if (ble_logged_total != hud_cache.ble_log || deauth_total != hud_cache.deauth) {
-      hud_cache.ble_log = ble_logged_total;
-      hud_cache.deauth = deauth_total;
-      tft.setTextColor(NM_DIM, NM_BG);
-      tft.setCursor(4, 69);
-      tft.printf("BLELOG: %-5lu   DEAUTH: %-5lu", (unsigned long)ble_logged_total, (unsigned long)deauth_total);
-    }
-
-    // Hardware strip (only redraw individual changed items)
-    #ifdef HAS_SD
-      if (sd_obj.supported != hud_cache.sd_ok || sd_free_mb != hud_cache.sd_mb) {
-        hud_cache.sd_ok = sd_obj.supported;
-        hud_cache.sd_mb = sd_free_mb;
-        tft.setCursor(4, 91);
-        if (sd_obj.supported) {
-          tft.setTextColor(sd_free_mb < 16 ? NM_RED : NM_AMBER, NM_BG);
-          tft.printf("SD:%-5luM", (unsigned long)sd_free_mb);
-        } else {
-          tft.setTextColor(NM_RED, NM_BG);
-          tft.print("SD:NO    ");
-        }
-      }
-    #endif
-    #ifdef HAS_GPS
-      int8_t gps_s = gps_obj.getGpsModuleStatus() ? (gps_obj.getFixStatus() ? 2 : 1) : 0;
-      if (gps_s != hud_cache.gps_state) {
-        hud_cache.gps_state = gps_s;
-        tft.setCursor(62, 91);
-        if (gps_s == 2) { tft.setTextColor(NM_GREEN, NM_BG); tft.print("GPS:FIX "); }
-        else if (gps_s == 1) { tft.setTextColor(NM_AMBER, NM_BG); tft.print("GPS:WAIT"); }
-        else { tft.setTextColor(NM_DIM, NM_BG); tft.print("GPS:--  "); }
-      }
-    #endif
-    int8_t cur_muted = isAudioMuted() ? 1 : 0;
-    if (cur_muted != hud_cache.muted) {
-      hud_cache.muted = cur_muted;
-      tft.setCursor(122, 91);
-      tft.setTextColor(cur_muted ? NM_DIM : NM_AMBER, NM_BG);
-      tft.print(cur_muted ? "AUD:MUTE" : "AUD:ON  ");
-    }
-    int8_t cur_led = isLedEnabled() ? 1 : 0;
-    if (cur_led != hud_cache.led_on) {
-      hud_cache.led_on = cur_led;
-      tft.setCursor(182, 91);
-      tft.setTextColor(cur_led ? NM_AMBER : NM_DIM, NM_BG);
-      tft.print(cur_led ? "LED:ON " : "LED:OFF");
-    }
-
-    // Alert / Autorun banner (only redraw on state or text change)
-    bool show_alert = last_alert_ms > 0 && (millis() - last_alert_ms < 10000);
-    int8_t alert_flag = show_alert ? 1 : 0;
-    char banner_buf[44];
-    if (show_alert) {
-      snprintf(banner_buf, sizeof(banner_buf), "! %-36s", last_alert_text);
-    } else if (message_text[0] && millis() - message_ms < 60000) {
-      snprintf(banner_buf, sizeof(banner_buf), "> %-36s", message_text);
-    } else if (last_alert_device >= 0) {
-      const NeuralAlertDevice& d = alert_devices[last_alert_device];
-      snprintf(banner_buf, sizeof(banner_buf), "SEEN %lux %-28.28s", (unsigned long)d.count, d.key);
-    } else {
-      String ar = settings_obj.loadSetting<String>("AutorunCmd");
-      if (ar.length() > 30) ar = ar.substring(0, 30);
-      snprintf(banner_buf, sizeof(banner_buf), "AUTO: %-30s", ar.length() ? ar.c_str() : "none");
-    }
-    if (alert_flag != hud_cache.alert_active || strcmp(banner_buf, hud_cache.banner_text) != 0) {
-      hud_cache.alert_active = alert_flag;
-      strlcpy(hud_cache.banner_text, banner_buf, sizeof(hud_cache.banner_text));
-      uint16_t bg = show_alert ? NM_RED : NM_BG;
-      uint16_t fg = show_alert ? TFT_WHITE : NM_DIM;
-      tft.fillRect(0, 103, SCREEN_WIDTH, 16, bg);
-      tft.setTextColor(fg, bg);
-      tft.setCursor(4, 107);
-      tft.print(banner_buf);
-    }
+    CardputerUI::LiveStatus status;
+    fillLiveStatus(status);
+    CardputerUI::live(tft, status, shown_live, force || hud_needs_full_redraw);
+    hud_needs_full_redraw = false;
   #else
     (void)force;
   #endif

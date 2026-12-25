@@ -543,7 +543,7 @@ void ReconMission::writeManifest(bool complete) {
 #endif
 void ReconMission::drawDashboard(uint32_t current_time) {
   #ifdef HAS_SCREEN
-    if (neural_obj.isHudActive()) return;
+    if (neural_obj.ownsScreen()) return;
     if (last_dashboard && current_time - last_dashboard < 1000) return;
     last_dashboard = current_time;
     const uint8_t churn_in = pending_churn_in > UINT8_MAX ? UINT8_MAX : pending_churn_in;

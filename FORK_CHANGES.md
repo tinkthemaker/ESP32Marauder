@@ -39,10 +39,14 @@ additive or scoped under `MARAUDER_CARDPUTER`; no upstream target is broken.
 - **Field Profiles & Timed Missions**: `probe`, `ble`, `watchdog`, `wardrive`,
   and `stealth` profiles; `mission start <spec> [--loop]` with SD low-space
   guard (<16 MB free).
-- **Tactical Amber Agent HUD**: Live 240×135 telemetry screen (USB/battery,
-  profile/mission countdown, channel, AP/STA/probe/BLE/deauth counts, SD/GPS/
-  audio/LED strip, alert banner, and hotkeys `[1]-[4]`, `[X]` stop, `[M]` mute,
-  `[B]` blank, `[H]` toggle menu).
+- **Cardputer Home screen** (`CardputerMenu.*`, `CardputerUI.*`,
+  `MenuFunctionsCardputer.cpp`, original Cardputer only): six numbered sections in
+  place of the nested Marauder menus, one set of keys on every screen, key help on
+  `?`, and a typing page that reads the keyboard. Sections launch the shared
+  Marauder tools by name, so upstream tools stay where they are.
+  `tools/test_cardputer_menu.py` fails when a shared tool has no place in them.
+- **Running screen (Agent HUD)**: What is running, time left, AP/client/probe/BLE
+  counts, last alert, SD and sound. Opens when a profile or mission starts.
 
 ## Serial CLI & Settings (`CommandLine.h/.cpp`, `settings.h/.cpp`, `esp32_marauder.ino`)
 

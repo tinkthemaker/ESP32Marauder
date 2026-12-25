@@ -6,6 +6,11 @@
 #include "configs.h"
 #include <Arduino.h>
 
+#ifdef MARAUDER_CARDPUTER
+  #include "CardputerMenu.h"
+  #include "CardputerUI.h"
+#endif
+
 // Tactical Amber 16-bit RGB565 palette
 #define NM_AMBER  0xFD20
 #define NM_GOLD   0xFEA0
@@ -108,9 +113,30 @@ class NeuralCore {
   // HUD & Display
   bool isHudActive() const { return hud_active; }
   void setHudActive(bool active);
-  void handleHudKeys(uint32_t currentTime);
   void renderHud(bool force = false);
   bool isBacklightBlanked() const { return backlight_blanked; }
+  // A profile or mission is running, with or without the running screen open
+  bool isProfileRunning() const;
+  // True when scans must not draw: the HUD or a menu is on top of them
+  bool ownsScreen() const;
+
+  #ifdef MARAUDER_CARDPUTER
+    // The HUD is the "running screen". These connect it to the menus.
+    void handleHudKey(CardputerMenu::Key key);
+    bool handleBlankedKey(CardputerMenu::Key key); // True if the key only woke the screen
+    void blankScreen();
+    bool toggleMute();                             // Returns true when now muted
+    bool hasLiveView() const;
+    void openLiveView();
+    const char* liveTitle() const;
+    bool isRunningProfile(const char* name) const;
+    bool startFromMenu(const char* profile);
+    void stopRun();
+    bool isPatrolAutorun() const;
+    void togglePatrolAutorun();
+    // A recent alert or a message from the host. False when there is none.
+    bool currentNotice(char* text, size_t size, bool& alert) const;
+  #endif
 
   // Streaming & BLE JSONL Logger
   void setStreamJson(bool enabled) { stream_json = enabled; }
@@ -177,7 +203,6 @@ class NeuralCore {
   bool recordAlert(const char* kind, const char* detail, int8_t rssi, uint32_t now);
   void announceAlert(const char* kind, const char* detail, int8_t rssi, uint8_t channel, bool siren);
   void setStealth(bool enabled);
-  void togglePatrolAutorun();
   void enablePcapSaving();
   void runMissionStep();
   void updateLed(uint32_t currentTime);
@@ -243,7 +268,16 @@ class NeuralCore {
   bool hud_showing_bjorn = false;
   bool backlight_blanked = false;
   uint32_t last_hud_ms = 0;
-  uint32_t last_key_ms = 0;
+
+  #ifdef MARAUDER_CARDPUTER
+    void trackRunState(uint32_t currentTime);
+    void fillLiveStatus(CardputerUI::LiveStatus& status) const;
+    static const char* profileLabel(const char* profile);
+    CardputerUI::LiveStatus shown_live = {};
+    bool was_running = false;
+    uint8_t last_scan_mode = 0;
+    uint32_t run_start_ms = 0;
+  #endif
 
   // Bjorn Pi link state
   uint16_t bjorn_lan_hosts = 0;
@@ -256,19 +290,14 @@ class NeuralCore {
   char bjorn_note[40] = "SYNTHESIS ACTIVE";
   uint32_t bjorn_last_seen_ms = 0;
 
-  struct HudCache {
+  struct HudCache { // Bjorn view only
     int bat = -999;
-    char mode_line[28] = {};
     uint8_t ch = 255;
     int ap = -1;
-    int sta = -1;
     int probe = -1;
     int ble = -1;
-    uint32_t ble_log = 0xFFFFFFFFUL;
-    uint32_t deauth = 0xFFFFFFFFUL;
     bool sd_ok = false;
     uint32_t sd_mb = 0xFFFFFFFFUL;
-    int8_t gps_state = -1;
     int8_t muted = -1;
     int8_t led_on = -1;
     int8_t alert_active = -1;
@@ -281,27 +310,7 @@ class NeuralCore {
     uint32_t bjorn_xp = 0xFFFFFFFFUL;
     uint16_t bjorn_epoch = 0xFFFF;
     char bjorn_mode[16] = {};
-    char bjorn_note[40] = {};
-    void reset() {
-      bat = -999;
-      mode_line[0] = '\0';
-      ch = 255;
-      ap = sta = probe = ble = -1;
-      ble_log = deauth = 0xFFFFFFFFUL;
-      sd_ok = false;
-      sd_mb = 0xFFFFFFFFUL;
-      gps_state = -1;
-      muted = -1;
-      led_on = -1;
-      alert_active = -1;
-      banner_text[0] = '\0';
-      rf_running = -1;
-      bjorn_lan = bjorn_alive = bjorn_ports = bjorn_alerts = 0xFFFF;
-      bjorn_xp = 0xFFFFFFFFUL;
-      bjorn_epoch = 0xFFFF;
-      bjorn_mode[0] = '\0';
-      bjorn_note[0] = '\0';
-    }
+    void reset() { *this = HudCache(); }
   } hud_cache;
 
   // SD stats cache (updated safely when not scanning)
