@@ -40,7 +40,7 @@ INSTRUCTIONS = """Controls a NEURAL MARAUDER Cardputer: a handheld Wi-Fi and Blu
 Typical use:
 - Look around now: marauder_scan, which returns the devices it found.
 - Watch for longer: marauder_run_profile (patrol loops every scan), then check marauder_alerts and marauder_status. It keeps running after you disconnect. Stop it with marauder_stop.
-- Look at history: marauder_stop, marauder_sync until "remaining" is 0, then marauder_query_db.
+- Look at history: marauder_query_db. It reads captures already copied to this computer, so it never interrupts a scan. To add newer ones, run marauder_sync until "remaining" is 0. That needs scanning stopped, so if a patrol, mission or scan is running, ask the user before stopping it.
 
 One scan runs at a time, and SD card tools need scanning stopped (error BUSY).
 
@@ -91,13 +91,17 @@ def _tool_spec(
 TOOLS: list[dict[str, Any]] = [
     _tool_spec(
         "marauder_status",
-        "Get live Cardputer state: battery, SD space, active scan or mission, result counts, alert count.",
+        "Get live Cardputer state: battery, SD space, active scan or mission, result counts, alert count. "
+        "The ap, sta, probe and ble counts are what the current scan has in memory, and restart with each patrol "
+        "step, so they are not patrol totals. deauth and alerts count since power-on.",
         {},
         read_only=True,
     ),
     _tool_spec(
         "marauder_scan",
-        "Scan for a few seconds and return what was found, strongest signal first. Replaces any running scan. "
+        "Scan for a few seconds and return what was found, strongest signal first. "
+        "Stops any running scan, patrol or mission and does not restart it: 'stopped' in the result names what "
+        "it ended, so you can start that again. "
         "wifi: access points, clients and probed names. ble: all Bluetooth devices. "
         "deauth: watch for Wi-Fi disconnect attacks. airtag, flipper: look for only those.",
         {
@@ -192,7 +196,9 @@ TOOLS: list[dict[str, Any]] = [
     _tool_spec(
         "marauder_query_db",
         "Query synced captures. summary: totals and most seen. recent: last N hours. "
-        "search: match a MAC, name, vendor or type. A null time means the clock was not set when it was recorded.",
+        "search: match a MAC, name, vendor or type. Lists hold up to 50 records: newest first, then undated "
+        "ones by times seen. Don't rank or count from them: 'totals' and 'ble_types' cover every match. "
+        "A null time means the clock was not set when it was recorded.",
         {
             "action": {"type": "string", "enum": ["summary", "recent", "search"]},
             "query": {"type": "string", "description": "For search"},
@@ -231,7 +237,8 @@ TOOLS: list[dict[str, Any]] = [
     ),
     _tool_spec(
         "marauder_raw_cmd",
-        "Send a Marauder command that has no tool of its own and return its text output. "
+        "Send a Marauder command that has no tool of its own and return the text it prints during wait_seconds. "
+        "Use a longer wait for scans, and marauder_stop afterwards. "
         "Only passive commands work unless the server was started with --allow-attacks.",
         {
             "command": {"type": "string"},
@@ -339,9 +346,21 @@ class MarauderMCPServer:
         items = sorted(frame.get("items", []), key=lambda i: i.get("rssi") or i.get("requests", 0) - 1000, reverse=True)
         return {"total": len(items), "items": items[:limit]}
 
+    @staticmethod
+    def _running(status: dict[str, Any]) -> str | None:
+        """Name what the device was busy with, or None if it was idle."""
+        if status.get("patrol"):
+            return "patrol"
+        if status.get("mission", {}).get("active"):
+            return "mission"
+        if status.get("scanning"):
+            return status.get("profile") or "scan"
+        return None
+
     def _scan(self, dev: Any, kind: str, seconds: int, limit: int) -> dict[str, Any]:
         command, lists = SCANS[kind]
         seconds = max(3, min(int(seconds), MAX_SCAN_S))
+        running = self._ok(dev.status())
         dev.command("stopscan", wait=1.0)
         before = dev.status()["counts"]
         dev.command(command, wait=1.0)
@@ -356,10 +375,13 @@ class MarauderMCPServer:
             "deauth_frames": after["deauth"] - before["deauth"],
             "new_alerts": after["alerts"] - before["alerts"],
         }
+        stopped = self._running(running)
+        if stopped:
+            result["stopped"] = stopped
         for item_kind in lists:
-            result[item_kind] = self._strongest(dev.list_json(item_kind), limit)
+            result[item_kind] = self._strongest(self._ok(dev.list_json(item_kind)), limit)
         if result["new_alerts"]:
-            result["alerts"] = dev.run_json_cmd("alerts", expected_command="alerts")["items"]
+            result["alerts"] = self._ok(dev.run_json_cmd("alerts", expected_command="alerts"))["items"]
         return result
 
     def _dispatch_device_tool(self, dev: Any, name: str, args: dict[str, Any]) -> Any:
@@ -435,7 +457,7 @@ class MarauderMCPServer:
             raise ValueError(f"Unknown subsystem: {sub}")
         if name == "marauder_raw_cmd":
             wait_s = max(0.5, min(float(args.get("wait_seconds", 2.0)), MAX_SCAN_S))
-            return {"output": dev.command(self._check_raw(args["command"]), wait=wait_s)}
+            return {"output": dev.command(self._check_raw(args["command"]), wait=wait_s, full=True)}
         raise ValueError(f"Unknown tool: {name}")
 
     @staticmethod
