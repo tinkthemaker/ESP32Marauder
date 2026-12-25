@@ -126,6 +126,11 @@ def parse_frame_line(line: str) -> dict[str, Any] | None:
         return None
 
 
+# "profile run ble" scans /ble on the SD card for a free log name before it replies;
+# measured 13.7 s with ~250 files.
+PROFILE_TIMEOUT_S = 45.0
+
+
 class CardputerLink:
     """Thread-safe dual-transport link to NEURAL MARAUDER (USB-OTG or TCP bridge)."""
 
@@ -877,7 +882,7 @@ class SynthesisBrain:
             self.last_mode = mode
         try:
             self.last_status = self.link.status()
-            self.link.run_json_cmd(f"profile run {mode}", expected_command="profile", timeout=5.0)
+            self.link.run_json_cmd(f"profile run {mode}", expected_command="profile", timeout=PROFILE_TIMEOUT_S)
 
             # Interruptible capture dwell
             self.wake_event.clear()
@@ -919,6 +924,8 @@ class SynthesisBrain:
             return {"ok": True, "mode": mode, "delta": delta, "reward": reward, "xp": xp}
         except Exception as exc:
             self.last_error = str(exc)
+            # Count the failed attempt so one broken mode can't starve the others.
+            self._arm_pulls[mode] = self._arm_pulls.get(mode, 0) + 1
             self.link.close()
             self._write_rf_status()
             return {"ok": False, "mode": mode, "error": str(exc)}
@@ -943,7 +950,7 @@ class SynthesisBrain:
             mode = value.strip().lower()
             if mode not in ("probe", "ble", "watchdog", "wardrive", "stealth"):
                 return {"ok": False, "error": f"Unknown profile: {mode}"}
-            res = self.link.run_json_cmd(f"profile run {mode}", expected_command="profile", timeout=5.0)
+            res = self.link.run_json_cmd(f"profile run {mode}", expected_command="profile", timeout=PROFILE_TIMEOUT_S)
             self.last_mode = mode
             self.last_status = self.link.status()
             self._write_rf_status()
@@ -1197,7 +1204,11 @@ def make_handler(brain: SynthesisBrain):
             except json.JSONDecodeError:
                 self._send_json({"ok": False, "error": "invalid json"}, status=400)
                 return
-            res = brain.handle_command(str(req.get("action", "")), str(req.get("value", "")))
+            try:
+                res = brain.handle_command(str(req.get("action", "")), str(req.get("value", "")))
+            except (ConnectionError, TimeoutError) as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=503)
+                return
             self._send_json(res, status=200 if res.get("ok") else 400)
 
     return Handler

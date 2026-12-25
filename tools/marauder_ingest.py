@@ -17,6 +17,7 @@ import json
 import sqlite3
 import struct
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,35 @@ def lookup_oui(mac: str, extra_ouis: dict[str, str] | None = None) -> str:
     except ValueError:
         pass
     return "Unknown"
+
+
+def wall_time(ts: Any) -> int | None:
+    """A Unix time, or None for time-since-boot values logged before the clock was set."""
+    try:
+        value = int(ts)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 1_700_000_000 else None
+
+
+def source_name(path: Path) -> str:
+    """Every recon session holds an obs.rlog, so keep the folder to tell them apart."""
+    return f"{path.parent.name}/{path.name}"
+
+
+def readable(row: sqlite3.Row) -> dict[str, Any]:
+    """Row as a dict with times as ISO 8601 text; unknown times become None."""
+    out = dict(row)
+    for key in ("first_seen", "last_seen", "seen_at"):
+        if key in out:
+            ts = wall_time(out[key])
+            out[key] = datetime.fromtimestamp(ts).astimezone().isoformat() if ts else None
+    return out
+
+
+def flip_mac(mac: str) -> str:
+    """Undo the byte-reversed BLE addresses written by firmware that had no clock."""
+    return ":".join(reversed(mac.split(":")))
 
 
 def fmt_mac(raw: bytes) -> str:
@@ -267,7 +297,7 @@ def ingest_pcap(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str, str]
         return stats
 
     pos = 24
-    src_name = path.name
+    src_name = source_name(path)
     while pos + 16 <= len(data):
         ts_sec, _ts_usec, incl_len, _orig_len = struct.unpack_from(f"{endian}IIII", data, pos)
         pos += 16
@@ -275,6 +305,7 @@ def ingest_pcap(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str, str]
             break
         pkt = data[pos : pos + incl_len]
         pos += incl_len
+        ts_sec = wall_time(ts_sec)
         stats["packets"] += 1
 
         if linktype == 127:
@@ -310,7 +341,7 @@ def ingest_pcap(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str, str]
                     best_rssi = CASE WHEN excluded.best_rssi IS NOT NULL AND (wifi_aps.best_rssi IS NULL OR excluded.best_rssi > wifi_aps.best_rssi)
                                      THEN excluded.best_rssi ELSE wifi_aps.best_rssi END,
                     beacons = wifi_aps.beacons + 1,
-                    last_seen = MAX(COALESCE(wifi_aps.last_seen, 0), excluded.last_seen)
+                    last_seen = NULLIF(MAX(COALESCE(wifi_aps.last_seen, 0), COALESCE(excluded.last_seen, 0)), 0)
                 """,
                 (addr3, ssid or "", vendor, ch, rssi, ts_sec),
             )
@@ -346,7 +377,7 @@ def ingest_pcap(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str, str]
 
 def ingest_ble_jsonl(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str, str] | None = None) -> dict[str, int]:
     stats = {"records": 0, "alerts": 0}
-    now = int(time.time())
+    alerted: set[str] = set()  # One alert per device and log; the log repeats every 5 s
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw_line.strip()
         if not line:
@@ -358,12 +389,14 @@ def ingest_ble_jsonl(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str,
         mac = str(rec.get("mac", "")).upper().strip()
         if not mac:
             continue
+        if "epoch" not in rec:
+            mac = flip_mac(mac)
         name = str(rec.get("name", ""))
         dtype = str(rec.get("type", "BLE"))
         mfg = str(rec.get("mfg", ""))
         svc = str(rec.get("svc", ""))
         rssi = rec.get("rssi")
-        ts = int(rec.get("ts") or now)
+        ts = wall_time(rec.get("epoch"))  # "ts" is only milliseconds since boot
         vendor = lookup_oui(mac, extra_ouis)
 
         conn.execute(
@@ -378,15 +411,16 @@ def ingest_ble_jsonl(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str,
                 best_rssi = CASE WHEN excluded.best_rssi IS NOT NULL AND (ble_devices.best_rssi IS NULL OR excluded.best_rssi > ble_devices.best_rssi)
                                  THEN excluded.best_rssi ELSE ble_devices.best_rssi END,
                 seen_count = ble_devices.seen_count + 1,
-                last_seen = MAX(COALESCE(ble_devices.last_seen, 0), excluded.last_seen)
+                last_seen = NULLIF(MAX(COALESCE(ble_devices.last_seen, 0), COALESCE(excluded.last_seen, 0)), 0)
             """,
             (mac, name, dtype, vendor, mfg, svc, rssi, ts, ts),
         )
         stats["records"] += 1
-        if dtype in ("AirTag", "Flipper", "Flock", "Skimmer"):
+        if dtype in ("AirTag", "Flipper", "Flock", "Skimmer") and mac not in alerted:
+            alerted.add(mac)
             conn.execute(
                 "INSERT INTO alerts (kind, detail, rssi, channel, source_file, seen_at) VALUES (?, ?, ?, 0, ?, ?)",
-                (dtype.upper(), f"{mac} {name}".strip(), rssi, path.name, ts),
+                (dtype.upper(), f"{mac} {name}".strip(), rssi, source_name(path), ts),
             )
             stats["alerts"] += 1
     return stats
@@ -395,15 +429,25 @@ def ingest_ble_jsonl(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str,
 def ingest_recon_file(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str, str] | None = None) -> dict[str, int]:
     data = path.read_bytes()
     stats = {"records": 0}
-    now = int(time.time())
+    src_name = source_name(path)
+    try:
+        manifest = json.loads((path.parent / "session.json").read_text(encoding="utf-8"))
+        start = wall_time(manifest.get("start_epoch"))
+        reversed_ble = "start_epoch" not in manifest
+    except (OSError, ValueError, AttributeError):
+        start = None
+        reversed_ble = True
+
+    def seen(elapsed_ms: int) -> int | None:
+        return start + elapsed_ms // 1000 if start else None
 
     if data.startswith(RCN_MAGIC):
         payload = data[len(RCN_MAGIC) :]
         usable = len(payload) - (len(payload) % RCN_RECORD.size)
         for elapsed, _lat, _lon, mac_b, rssi, ch, raw_type in RCN_RECORD.iter_unpack(payload[:usable]):
-            mac = fmt_mac(mac_b)
-            vendor = lookup_oui(mac, extra_ouis)
             kind = raw_type.decode("ascii", errors="replace").lower()
+            mac = fmt_mac(mac_b[::-1] if reversed_ble and kind in "bi" else mac_b)
+            vendor = lookup_oui(mac, extra_ouis)
             if kind == "a":
                 conn.execute(
                     """
@@ -411,9 +455,10 @@ def ingest_recon_file(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str
                     VALUES (?, '', ?, ?, ?, 1, ?)
                     ON CONFLICT(bssid) DO UPDATE SET
                         best_rssi = MAX(COALESCE(wifi_aps.best_rssi, -127), excluded.best_rssi),
-                        beacons = wifi_aps.beacons + 1
+                        beacons = wifi_aps.beacons + 1,
+                        last_seen = NULLIF(MAX(COALESCE(wifi_aps.last_seen, 0), COALESCE(excluded.last_seen, 0)), 0)
                     """,
-                    (mac, vendor, ch, rssi, now),
+                    (mac, vendor, ch, rssi, seen(elapsed)),
                 )
             elif kind == "b":
                 conn.execute(
@@ -422,14 +467,15 @@ def ingest_recon_file(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str
                     VALUES (?, '', 'ReconBLE', ?, '', '', ?, 1, ?, ?)
                     ON CONFLICT(mac) DO UPDATE SET
                         best_rssi = MAX(COALESCE(ble_devices.best_rssi, -127), excluded.best_rssi),
-                        seen_count = ble_devices.seen_count + 1
+                        seen_count = ble_devices.seen_count + 1,
+                        last_seen = NULLIF(MAX(COALESCE(ble_devices.last_seen, 0), COALESCE(excluded.last_seen, 0)), 0)
                     """,
-                    (mac, vendor, rssi, elapsed, elapsed),
+                    (mac, vendor, rssi, seen(elapsed), seen(elapsed)),
                 )
             elif kind == "d":
                 conn.execute(
                     "INSERT INTO alerts (kind, detail, rssi, channel, source_file, seen_at) VALUES ('RECON_DEAUTH', ?, ?, ?, ?, ?)",
-                    (mac, rssi, ch, path.name, now),
+                    (mac, rssi, ch, src_name, seen(elapsed)),
                 )
             stats["records"] += 1
     elif data.startswith(PRB_MAGIC):
@@ -444,7 +490,7 @@ def ingest_recon_file(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str
                     INSERT OR IGNORE INTO wifi_probes (client_mac, vendor, ssid, channel, rssi, source_file, seen_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (mac, lookup_oui(mac, extra_ouis), ssid, ch, rssi, path.name, elapsed),
+                    (mac, lookup_oui(mac, extra_ouis), ssid, ch, rssi, src_name, seen(elapsed)),
                 )
             stats["records"] += 1
     elif data.startswith(REL_MAGIC):
@@ -458,7 +504,7 @@ def ingest_recon_file(conn: sqlite3.Connection, path: Path, extra_ouis: dict[str
                 INSERT OR IGNORE INTO wifi_links (station_mac, bssid, station_vendor, source_file)
                 VALUES (?, ?, ?, ?)
                 """,
-                (sta, ap, lookup_oui(sta, extra_ouis), path.name),
+                (sta, ap, lookup_oui(sta, extra_ouis), src_name),
             )
             stats["records"] += 1
 
@@ -475,7 +521,7 @@ def ingest_path(target: Path, db_path: Path) -> dict[str, Any]:
 
     for file_path in candidates:
         suffix = file_path.suffix.lower()
-        if suffix not in (".pcap", ".jsonl", ".rcn", ".prb", ".rel"):
+        if suffix not in (".pcap", ".jsonl", ".rlog"):
             continue
 
         digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
@@ -492,7 +538,7 @@ def ingest_path(target: Path, db_path: Path) -> dict[str, Any]:
             kind = "ble_jsonl"
         else:
             detail = ingest_recon_file(conn, file_path)
-            kind = f"recon_{suffix.lstrip('.')}"
+            kind = f"recon_{file_path.stem}"
 
         conn.execute(
             "INSERT INTO files (path, sha256, kind, size_bytes, ingested_at) VALUES (?, ?, ?, ?, ?)",
@@ -516,27 +562,27 @@ def db_summary(db_path: Path) -> dict[str, Any]:
         for table in ("files", "wifi_aps", "wifi_probes", "wifi_deauths", "wifi_links", "ble_devices", "alerts")
     }
     top_probed = [
-        dict(r)
+        readable(r)
         for r in conn.execute(
             "SELECT ssid, COUNT(DISTINCT client_mac) AS clients FROM wifi_probes GROUP BY ssid ORDER BY clients DESC LIMIT 10"
         )
     ]
     top_aps = [
-        dict(r)
+        readable(r)
         for r in conn.execute(
             "SELECT bssid, ssid, vendor, channel, best_rssi, beacons FROM wifi_aps ORDER BY beacons DESC LIMIT 10"
         )
     ]
     top_ble = [
-        dict(r)
+        readable(r)
         for r in conn.execute(
-            "SELECT mac, name, device_type, vendor, best_rssi, seen_count FROM ble_devices ORDER BY seen_count DESC LIMIT 10"
+            "SELECT mac, name, device_type, vendor, best_rssi, seen_count, last_seen FROM ble_devices ORDER BY seen_count DESC LIMIT 10"
         )
     ]
     recent_alerts = [
-        dict(r)
+        readable(r)
         for r in conn.execute(
-            "SELECT kind, detail, rssi, channel, source_file FROM alerts ORDER BY id DESC LIMIT 10"
+            "SELECT kind, detail, rssi, channel, source_file, seen_at FROM alerts ORDER BY id DESC LIMIT 10"
         )
     ]
     conn.close()
@@ -559,11 +605,31 @@ def db_search(db_path: Path, query: str) -> dict[str, Any]:
     conn.row_factory = sqlite3.Row
     res = {
         "query": query,
-        "wifi_aps": [dict(r) for r in conn.execute("SELECT * FROM wifi_aps WHERE bssid LIKE ? OR ssid LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like))],
-        "wifi_probes": [dict(r) for r in conn.execute("SELECT * FROM wifi_probes WHERE client_mac LIKE ? OR ssid LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like))],
-        "ble_devices": [dict(r) for r in conn.execute("SELECT * FROM ble_devices WHERE mac LIKE ? OR name LIKE ? OR device_type LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like, like))],
-        "alerts": [dict(r) for r in conn.execute("SELECT * FROM alerts WHERE kind LIKE ? OR detail LIKE ? LIMIT 50", (like, like))],
+        "wifi_aps": [readable(r) for r in conn.execute("SELECT * FROM wifi_aps WHERE bssid LIKE ? OR ssid LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like))],
+        "wifi_probes": [readable(r) for r in conn.execute("SELECT * FROM wifi_probes WHERE client_mac LIKE ? OR ssid LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like))],
+        "ble_devices": [readable(r) for r in conn.execute("SELECT * FROM ble_devices WHERE mac LIKE ? OR name LIKE ? OR device_type LIKE ? OR vendor LIKE ? LIMIT 50", (like, like, like, like))],
+        "alerts": [readable(r) for r in conn.execute("SELECT * FROM alerts WHERE kind LIKE ? OR detail LIKE ? LIMIT 50", (like, like))],
     }
+    conn.close()
+    return res
+
+
+def db_recent(db_path: Path, hours: float) -> dict[str, Any]:
+    """Everything seen in the last N hours. Records without a real time are left out."""
+    if not db_path.exists():
+        return {"exists": False, "db": str(db_path)}
+    since = int(time.time() - hours * 3600)
+    queries = {
+        "wifi_aps": "SELECT bssid, ssid, vendor, channel, best_rssi, last_seen FROM wifi_aps WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT 50",
+        "wifi_probes": "SELECT client_mac, vendor, ssid, channel, rssi, seen_at FROM wifi_probes WHERE seen_at >= ? ORDER BY seen_at DESC LIMIT 50",
+        "ble_devices": "SELECT mac, name, device_type, vendor, best_rssi, first_seen, last_seen FROM ble_devices WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT 50",
+        "alerts": "SELECT kind, detail, rssi, channel, seen_at FROM alerts WHERE seen_at >= ? ORDER BY seen_at DESC LIMIT 50",
+    }
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    res: dict[str, Any] = {"hours": hours}
+    for table, sql in queries.items():
+        res[table] = [readable(r) for r in conn.execute(sql, (since,))]
     conn.close()
     return res
 

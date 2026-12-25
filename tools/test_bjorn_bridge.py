@@ -43,7 +43,7 @@ class FakeLink:
                 "status": "success",
                 "items": [
                     {"bssid": "24:0A:C4:11:22:33", "ssid": "LabAP", "ch": 6, "rssi": -45},
-                    {"bssid": "70:4F:57:5B:41:10", "ssid": "TP-LINK_TEST", "ch": 1, "rssi": -55},
+                    {"bssid": "02:00:00:00:00:01", "ssid": "TP-LINK_TEST", "ch": 1, "rssi": -55},
                 ],
             }
         if kind == "probe":

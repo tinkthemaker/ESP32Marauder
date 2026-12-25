@@ -1,4 +1,7 @@
 #include "CommandLine.h"
+#ifdef HAS_SD
+  #include <ff.h>
+#endif
 #include "NeuralCore.h"
 #include "SdStreamProtocol.h"
 #include "mbedtls/base64.h"
@@ -258,7 +261,7 @@ void CommandLine::startScanFromCLI(int scan_mode, uint16_t color, const char* sc
   Serial.print(F(". Stop with "));
   Serial.println(STOPSCAN_CMD);
   #ifdef HAS_SCREEN
-    if (!neural_obj.isHudActive()) {
+    if (!neural_obj.ownsScreen()) {
       display_obj.clearScreen();
       menu_function_obj.drawStatusBar();
     }
@@ -304,6 +307,9 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_STATUS_CMD);
     Serial.println(HELP_STREAM_CMD);
     Serial.println(HELP_BLELOG_CMD);
+    Serial.println(HELP_ALERTS_CMD);
+    Serial.println(HELP_CLOCK_CMD);
+    Serial.println(HELP_SAY_CMD);
     Serial.println(HELP_PROFILE_CMD);
     Serial.println(HELP_MISSION_CMD);
     Serial.println(HELP_WATCHLIST_CMD);
@@ -408,7 +414,8 @@ void CommandLine::runCommand(String input) {
       delay(100);
     }
 
-    neural_obj.stopMission(false);
+    // A mission stops its own scan between steps; that must not end the mission.
+    if (!neural_obj.isMissionStepping()) neural_obj.stopMission();
     wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
     recon_obj.stop();
 
@@ -423,7 +430,7 @@ void CommandLine::runCommand(String input) {
     #ifdef HAS_SCREEN
       if (neural_obj.isHudActive()) {
         neural_obj.renderHud(true);
-      } else {
+      } else if (!neural_obj.ownsScreen()) {
         display_obj.init();
         menu_function_obj.changeMenu(menu_function_obj.current_menu);
       }
@@ -614,27 +621,37 @@ void CommandLine::runCommand(String input) {
         Serial.print(F("@MARAUDER:{\"protocol\":1,\"command\":\"ls\",\"status\":\"success\",\"path\":\""));
         Serial.print(NeuralCore::escapeJson(path));
         Serial.print(F("\",\"entries\":["));
-        bool first = true;
-        File entry = dir.openNextFile();
-        while (entry) {
-          if (!first) Serial.print(',');
-          first = false;
-          String ep = String(entry.path());
-          String en = ep;
-          int slash = en.lastIndexOf('/');
-          if (slash >= 0) en = en.substring(slash + 1);
-          Serial.printf(
-            "{\"name\":\"%s\",\"path\":\"%s\",\"dir\":%s,\"size\":%u,\"mtime\":%u}",
-            NeuralCore::escapeJson(en).c_str(),
-            NeuralCore::escapeJson(ep).c_str(),
-            entry.isDirectory() ? "true" : "false",
-            static_cast<unsigned int>(entry.size()),
-            static_cast<unsigned int>(entry.getLastWrite())
-          );
-          entry.close();
-          entry = dir.openNextFile();
-        }
         dir.close();
+        // Read FatFs directly: it returns size and date with each name. The File
+        // API looks every file up again, which took a minute for 500 files.
+        FF_DIR listing;
+        FILINFO info;
+        String base = path;
+        while (base.endsWith("/")) base.remove(base.length() - 1);
+        bool first = true;
+        if (f_opendir(&listing, ("0:" + (base.length() ? base : String("/"))).c_str()) == FR_OK) {
+          while (f_readdir(&listing, &info) == FR_OK && info.fname[0]) {
+            if (info.fattrib & AM_HID) continue;
+            struct tm modified = {};
+            modified.tm_year = (info.fdate >> 9) + 80;
+            modified.tm_mon = ((info.fdate >> 5) & 15) - 1;
+            modified.tm_mday = info.fdate & 31;
+            modified.tm_hour = info.ftime >> 11;
+            modified.tm_min = (info.ftime >> 5) & 63;
+            modified.tm_sec = (info.ftime & 31) * 2;
+            if (!first) Serial.print(',');
+            first = false;
+            Serial.printf(
+              "{\"name\":\"%s\",\"path\":\"%s\",\"dir\":%s,\"size\":%u,\"mtime\":%u}",
+              NeuralCore::escapeJson(info.fname).c_str(),
+              NeuralCore::escapeJson(base + "/" + info.fname).c_str(),
+              (info.fattrib & AM_DIR) ? "true" : "false",
+              static_cast<unsigned int>(info.fsize),
+              static_cast<unsigned int>(mktime(&modified))
+            );
+          }
+          f_closedir(&listing);
+        }
         Serial.println(F("]}"));
       }
     #endif
@@ -929,7 +946,7 @@ void CommandLine::runCommand(String input) {
           "\"spiffs-restore\",\"sd-stream\",\"sd-write\",\"sd-mgmt\","
           "\"autorun\",\"ping\",\"status\",\"ls-json\",\"list-json\","
           "\"ndjson-stream\",\"ble-jsonl\",\"profiles\",\"missions\","
-          "\"watchlist\",\"audio\",\"ir\",\"agent-hud\",\"bjorn-hud\",\"battery\",\"neopixel\"],"
+          "\"watchlist\",\"alerts\",\"clock\",\"say\",\"audio\",\"ir\",\"agent-hud\",\"bjorn-hud\",\"battery\",\"neopixel\"],"
           "\"backupPath\":\"/spiffs\"}\n",
           tx_field.c_str(), version_number.c_str()
         );
@@ -1190,6 +1207,25 @@ void CommandLine::runCommand(String input) {
     Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"stream\",\"status\":\"success\",\"enabled\":%s}\n",
                   neural_obj.isStreamJson() ? "true" : "false");
   }
+  else if (cmd_args.get(0) == ALERTS_CMD) {
+    Serial.println("@MARAUDER:{\"protocol\":1,\"command\":\"alerts\",\"status\":\"success\",\"items\":" +
+                   neural_obj.alertsJson() + "}");
+  }
+  else if (cmd_args.get(0) == CLOCK_CMD) {
+    if (cmd_args.size() > 1 && !NeuralCore::setEpoch(strtoul(cmd_args.get(1).c_str(), nullptr, 10))) {
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"clock\",\"status\":\"error\",\"code\":\"INVALID_ARG\"}"));
+      return;
+    }
+    Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"clock\",\"status\":\"success\",\"epoch\":%lu}\n",
+                  (unsigned long)NeuralCore::epochNow());
+  }
+  else if (cmd_args.get(0) == SAY_CMD) {
+    // The rest of the line as typed, so quotes and spacing survive
+    String text = input.substring(strlen(SAY_CMD));
+    text.trim();
+    neural_obj.showMessage(text);
+    Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"say\",\"status\":\"success\"}"));
+  }
   else if (cmd_args.get(0) == BLELOG_CMD) {
     String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
     act.toLowerCase();
@@ -1217,10 +1253,11 @@ void CommandLine::runCommand(String input) {
     String act = cmd_args.size() > 1 ? cmd_args.get(1) : "list";
     act.toLowerCase();
     if (act == "list") {
-      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"profiles\":[\"probe\",\"ble\",\"watchdog\",\"wardrive\",\"stealth\"]}"));
+      Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"profiles\":[\"probe\",\"ble\",\"watchdog\",\"wardrive\",\"stealth\",\"patrol\"]}"));
     } else if (act == "run" && cmd_args.size() >= 3) {
       String pname = cmd_args.get(2);
       if (neural_obj.runProfile(pname)) {
+        if (neural_obj.isMissionStepping()) return; // A mission step, not a request
         Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"profile\",\"status\":\"success\",\"active\":\"%s\"}\n",
                       NeuralCore::escapeJson(pname).c_str());
       } else {
@@ -1243,7 +1280,7 @@ void CommandLine::runCommand(String input) {
         Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"mission\",\"status\":\"error\",\"code\":\"INVALID_OR_LOW_SD\"}"));
       }
     } else if (act == "stop") {
-      neural_obj.stopMission(false);
+      neural_obj.stopMission();
       if (wifi_scan_obj.scanning()) {
         wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
         recon_obj.stop();

@@ -1,6 +1,7 @@
 #include "Buffer.h"
 #include "PcapHeader.h"
 #include "lang_var.h"
+#include <sys/time.h>
 
 Buffer::Buffer(){
   bufA = (uint8_t*)malloc(BUF_SIZE);
@@ -8,7 +9,12 @@ Buffer::Buffer(){
 }
 
 void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
-  int i=0;
+  // Start after the last root-level capture made this boot; probing from 0 every
+  // time gets slow once the card holds hundreds of captures.
+  static String last_name;
+  static int next_index = 0;
+  const bool resume = !directory && last_name == name;
+  int i = resume ? next_index : 0;
   String prefix = directory ? String(directory) + "/" : "/";
   if (is_pcap) {
     do{
@@ -27,6 +33,11 @@ void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
       fileName = prefix+String(name)+"_"+(String)i+".gpx";
       i++;
     } while(fs->exists(fileName));
+  }
+
+  if (!directory) {
+    last_name = name;
+    next_index = i;
   }
 
   Serial.println(fileName);
@@ -95,6 +106,10 @@ void Buffer::add(const uint8_t* buf, uint32_t len, bool is_pcap){
   const uint32_t record_header_len = is_pcap ? pcap_record_header_len : 0;
   if (!writing || !buf || len > BUF_SIZE || record_header_len + len > BUF_SIZE) return;
 
+  // Real time once the host has set the clock, otherwise time since boot
+  timeval captured_at;
+  gettimeofday(&captured_at, nullptr);
+
   portENTER_CRITICAL(&bufferMux);
 
   // buffer is full -> drop packet
@@ -114,14 +129,9 @@ void Buffer::add(const uint8_t* buf, uint32_t len, bool is_pcap){
     //Serial.println("\nswitched to buffer A");
   }
 
-  uint32_t microSeconds = micros(); // e.g. 45200400 => 45s 200ms 400us
-  uint32_t seconds = (microSeconds/1000)/1000; // e.g. 45200400/1000/1000 = 45200 / 1000 = 45s
-
-  microSeconds -= seconds*1000*1000; // e.g. 45200400 - 45*1000*1000 = 45200400 - 45000000 = 400us (because we only need the offset)
-  
   if (is_pcap) {
     uint8_t header[pcap_record_header_len];
-    const uint32_t values[] = {seconds, microSeconds, len, len};
+    const uint32_t values[] = {(uint32_t)captured_at.tv_sec, (uint32_t)captured_at.tv_usec, len, len};
     for (size_t i = 0; i < 4; i++) {
       header[i * 4] = values[i];
       header[i * 4 + 1] = values[i] >> 8;

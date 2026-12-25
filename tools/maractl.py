@@ -23,6 +23,7 @@ from typing import Any
 
 try:
     import serial
+    from serial.tools import list_ports
 except ImportError:
     serial = None  # Allows unit tests to import frame helpers without pyserial
 
@@ -30,6 +31,28 @@ FRAME = "@MARAUDER:"
 DATA_PREFIX = "@MARAUDER:DATA:"
 END_PREFIX = "@MARAUDER:END:"
 DATA_CHUNK = 192  # must match device-side sdwrite decode limit
+ESPRESSIF_USB_VID = 0x303A
+CAPTURE_EXTS = (".pcap", ".jsonl", ".rlog")
+
+
+class DeviceError(RuntimeError):
+    """The device answered with an error frame."""
+
+
+def find_port() -> str:
+    """Return the only connected ESP32-S3 USB port."""
+    if serial is None:
+        raise RuntimeError("pyserial required: uv run --with pyserial tools/maractl.py ...")
+    ports = [p.device for p in list_ports.comports() if p.vid == ESPRESSIF_USB_VID]
+    if len(ports) == 1:
+        return ports[0]
+    if not ports:
+        raise RuntimeError("No Cardputer found on USB. Plug it in with a data cable and switch it on.")
+    raise RuntimeError(f"Several ESP32 boards found ({', '.join(ports)}); choose one with --port")
+
+
+def is_capture(path: str) -> bool:
+    return path.lower().endswith(CAPTURE_EXTS) or path.endswith("/session.json")
 
 
 def parse_frame_line(line: str) -> dict[str, Any] | None:
@@ -69,7 +92,7 @@ def _open_serial_no_reset(port: str, baud: int) -> Any:
 
 class Marauder:
     def __init__(self, port: str, boot_wait: float = 8.0, baud: int = 115200):
-        self.port = port
+        self.port = port = find_port() if port == "auto" else port
         self.baud = baud
         self.boot_wait = boot_wait
         self._lock = threading.RLock()
@@ -111,6 +134,9 @@ class Marauder:
         return False
 
     def send(self, cmd: str) -> None:
+        # One call sends one command. A line break inside an argument would run a second.
+        if any(ord(c) < 32 for c in cmd):
+            raise ValueError("Commands cannot contain line breaks or control characters")
         with self._lock:
             self.ser.reset_input_buffer()
             self.ser.write(cmd.encode("utf-8") + b"\r\n")
@@ -159,8 +185,11 @@ class Marauder:
     def status(self) -> dict[str, Any]:
         return self.run_json_cmd("status", expected_command="status", timeout=4.0)
 
+    def set_clock(self) -> dict[str, Any]:
+        return self.run_json_cmd(f"clock {int(time.time())}", expected_command="clock", timeout=1.5)
+
     def ls_json(self, path: str = "/") -> dict[str, Any]:
-        return self.run_json_cmd(f"ls {path} --json", expected_command="ls", timeout=6.0)
+        return self.run_json_cmd(f"ls {path} --json", expected_command="ls", timeout=15.0)
 
     def list_json(self, kind: str) -> dict[str, Any]:
         flag_map = {
@@ -268,11 +297,16 @@ class Marauder:
             if tail:
                 sys.stdout.write(tail.decode("utf-8", "replace"))
 
-    def sync(self, local_dir: str | Path, prune: bool = False) -> dict[str, Any]:
-        """Pull new capture artifacts (.pcap, .jsonl, .rcn, .prb, .rel) from SD."""
+    def sync(self, local_dir: str | Path, prune: bool = False, max_seconds: float | None = None) -> dict[str, Any]:
+        """Pull new captures (.pcap, .jsonl, .rlog, session.json) from SD.
+
+        With max_seconds, stops starting new downloads after that long and reports
+        how many files remain; call again to continue.
+        """
+        deadline = time.time() + max_seconds if max_seconds else None
+        pending = 0
         out_root = Path(local_dir)
         out_root.mkdir(parents=True, exist_ok=True)
-        capture_exts = (".pcap", ".jsonl", ".rcn", ".prb", ".rel")
         downloaded: list[dict[str, Any]] = []
         skipped: list[str] = []
 
@@ -286,6 +320,9 @@ class Marauder:
                 visited.add(cur_dir)
                 res = self.ls_json(cur_dir)
                 if res.get("status") != "success":
+                    if cur_dir == "/" or res.get("code") == "BUSY":
+                        raise DeviceError(f"Cannot read the SD card: {res.get('code')}"
+                                          + (" (a scan is running; stop it first)" if res.get("code") == "BUSY" else ""))
                     continue
                 for entry in res.get("entries", []):
                     epath = entry.get("path", "")
@@ -295,7 +332,7 @@ class Marauder:
                         if epath not in ("/spiffs", "/System Volume Information"):
                             queue.append(epath)
                         continue
-                    if not epath.lower().endswith(capture_exts):
+                    if not is_capture(epath):
                         continue
                     rel = epath.lstrip("/")
                     dest = out_root / rel
@@ -303,12 +340,15 @@ class Marauder:
                     if dest.exists() and dest.stat().st_size == rsize:
                         skipped.append(epath)
                         continue
+                    if deadline and time.time() > deadline:
+                        pending += 1
+                        continue
                     dl = self.download(epath, dest)
                     downloaded.append(dl)
                     if prune:
                         self.run_json_cmd(f"rm {epath}", expected_command="rm", timeout=4.0)
 
-        return {"local_dir": str(out_root), "downloaded": downloaded, "skipped": skipped}
+        return {"local_dir": str(out_root), "downloaded": downloaded, "skipped": skipped, "remaining": pending}
 
     def close(self) -> None:
         with self._lock:
@@ -333,6 +373,8 @@ def main() -> None:
     p = sub.add_parser("cmd"); p.add_argument("command"); p.add_argument("-w", "--wait", type=float, default=2.0)
     sub.add_parser("ping")
     sub.add_parser("status")
+    sub.add_parser("alerts")
+    p = sub.add_parser("say"); p.add_argument("text", nargs="+")
     p = sub.add_parser("ls"); p.add_argument("path", nargs="?", default="/"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("list"); p.add_argument("kind", choices=["ap", "sta", "ble", "probe", "airtag", "flipper"]); p.add_argument("--json", action="store_true")
     p = sub.add_parser("stat"); p.add_argument("path")
@@ -354,19 +396,27 @@ def main() -> None:
     sub.add_parser("protocolinfo")
     args = ap.parse_args()
 
-    port = args.port or os.environ.get("MARACTL_PORT", "COM3")
+    port = args.port or os.environ.get("MARACTL_PORT", "auto")
     for attr in ("path", "remote"):
         if hasattr(args, attr):
             setattr(args, attr, _devpath(getattr(args, attr)))
 
     m = Marauder(port, args.boot_wait)
     try:
+        try:
+            m.set_clock()
+        except (TimeoutError, OSError):
+            pass  # Older firmware has no clock
         if args.sub == "cmd":
             print(m.command(args.command, args.wait))
         elif args.sub == "ping":
             print(json.dumps(m.ping(), indent=2))
         elif args.sub == "status":
             print(json.dumps(m.status(), indent=2))
+        elif args.sub == "alerts":
+            print(json.dumps(m.run_json_cmd("alerts", expected_command="alerts"), indent=2))
+        elif args.sub == "say":
+            print(json.dumps(m.run_json_cmd("say " + " ".join(args.text), expected_command="say"), indent=2))
         elif args.sub == "ls":
             if args.json:
                 print(json.dumps(m.ls_json(args.path), indent=2))

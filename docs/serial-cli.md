@@ -38,24 +38,48 @@ fires, asynchronous event lines are emitted with `"event"` in place of `"command
 | `ls [path] [--json]` | List SD directory (framed JSON array with `--json`) |
 | `list -a\|-c\|-b\|-p\|-t\|-f [--json]` | Return RAM target tables as framed JSON with `--json` |
 | `stream <on\|off\|status>` | Toggle live `@MARAUDER:{"event":...}` NDJSON stream |
+| `alerts` | Alert history since power-on, one entry per device with counts and times |
+| `clock [<unix-seconds>]` | Get or set the wall clock used in captures |
+| `say <text>` | Show a message on the HUD for a minute |
 | `blelog <start\|stop\|status>` | Structured BLE inventory JSONL logger (`/ble/ble_N.jsonl`) |
-| `profile <list\|run <name>>` | Run `probe`, `ble`, `watchdog`, `wardrive`, or `stealth` |
+| `profile <list\|run <name>>` | Run `probe`, `ble`, `watchdog`, `wardrive`, `stealth`, or `patrol` (loops probe, BLE and watchdog) |
 | `mission <start <spec> [--loop]\|stop\|status>` | Timed step rotation (e.g. `probe:120,ble:60`) with SD low-space guard |
 | `watchlist <list\|add <mac\|ssid> <val>\|rm <idx>\|clear>` | Persisted SPIFFS target alert rules |
 | `audio <beep\|alert\|siren\|chime\|mute\|unmute\|status>` | NS4168 I2S speaker control (`StealthAudio`) |
 | `ir <nec <addr_hex> <cmd_hex>\|raw <freq_hz> <us,...>>` | GPIO44 IR transmitter |
-| `hud <on\|off\|toggle>` | Toggle the 240×135 Tactical Amber Agent HUD |
+| `hud <on\|off\|toggle>` | Show or hide the running screen (240×135 Agent HUD) |
 
-## Agent HUD Hotkeys (Cardputer Keyboard)
+## Cardputer screens and keys
 
-- `1` Probe & Recon Sweep (`profile run probe`)
-- `2` BLE Inventory & Tracker Watch (`profile run ble`)
-- `3` Deauth Watchdog (`profile run watchdog`)
-- `4` Wardrive (`profile run wardrive`)
-- `X` or `Enter` Stop active scan / mission
-- `M` Mute / unmute speaker (`StealthAudio`)
-- `B` Blank / wake TFT backlight
-- `H` (or `` ` `` / `Backspace`) Switch between Agent HUD and Marauder menus
+The Cardputer starts on **Home**: six numbered sections (Monitor, Wi-Fi,
+Bluetooth, GPS, Attacks, Device). The bottom line of each menu shows its keys.
+
+| Key | What it does |
+|---|---|
+| Arrows (`;` `.` `,` `/`) | Move. Hold up or down to keep moving |
+| `1`-`9` | Jump straight to an item |
+| `Enter` | Open or start |
+| `Del` or `` ` `` | Back one step |
+| `H` | Home. On Home, the running screen |
+| `X` | Stop what is running |
+| `M` | Mute or unmute (`StealthAudio`) |
+| `B` | Screen off or on |
+| `?` | Show the keys |
+| `A` (in Monitor) | Start Patrol at power-on, on or off (sets `autorun`) |
+
+Monitor holds the field profiles, so Patrol is `1` then `5`:
+
+1. Wi-Fi devices (`profile run probe`)
+2. Bluetooth devices (`profile run ble`)
+3. Deauth alarm (`profile run watchdog`)
+4. Wardrive (`profile run wardrive`), needs a GPS module
+5. Patrol (`profile run patrol`): 60 s, 45 s and 30 s of the first three, looped
+6. Stealth (`profile run stealth`)
+
+A profile or mission opens the running screen when it starts (over USB too, unless
+the `AgentHud` setting is off) and returns to Home when it stops. `H` leaves it
+running and goes to the menus. Tools that draw their own screen, such as Packet
+Monitor, stop when you press `X` or `H`.
 
 ## File Transfer & SD Management
 
@@ -76,31 +100,47 @@ python tools/marauder_ingest.py --db captures/neural_marauder.db summary
 python tools/marauder_ingest.py --db captures/neural_marauder.db search Apple
 ```
 
-### MCP Server Configuration
+### AI agents (MCP server)
 
-Point any MCP-compatible client at `tools/marauder_mcp.py`:
+`.mcp.json` registers `tools/marauder_mcp.py` for any MCP client opened in this
+folder, such as Claude Code. The Cardputer's port is found automatically, opened
+on first use, and released after 20 idle seconds so other tools can use it.
+
+For another client, use an absolute path:
 
 ```json
 {
   "mcpServers": {
     "neural-marauder": {
       "command": "uv",
-      "args": [
-        "run", "--with", "pyserial",
-        "E:/Projects/ESP32Marauder-Cardputer/tools/marauder_mcp.py",
-        "--port", "COM3",
-        "--db", "E:/Projects/ESP32Marauder-Cardputer/captures/neural_marauder.db"
-      ]
+      "args": ["run", "--with", "pyserial", "/path/to/ESP32Marauder/tools/marauder_mcp.py"]
     }
   }
 }
 ```
 
+| To | Use |
+|---|---|
+| Look around now | `marauder_scan` (`wifi`, `ble`, `deauth`, `airtag`, `flipper`): results in one call |
+| Watch unattended | `marauder_run_profile` with `patrol`, then `marauder_alerts` |
+| Search past captures | `marauder_stop`, `marauder_sync` until `remaining` is 0, `marauder_query_db` |
+| Tell the person something | `marauder_say` |
+
+- **Attacks are off by default.** Network and device names are chosen by strangers,
+  so they can carry text aimed at an agent. `marauder_raw_cmd` and
+  `marauder_autorun` accept only passive commands unless the server is started
+  with `--allow-attacks`.
+- **Times are real only once the clock is set.** The MCP server and `maractl.py`
+  set it when they connect; the Cardputer loses it at power-off. Captures made
+  before then show no time.
+- `--port` (or `MARACTL_PORT`) picks a port if several boards are connected.
+
 ## Build / Flash
 
 ```bash
 bash tools/build_cardputer_usb.sh   # arduino-cli -> build/esp32_marauder.ino.merged.bin
-bash tools/flash_cardputer.sh       # esptool -> COM3
+bash tools/flash_cardputer.sh       # app only -> COM3, keeps saved settings
+bash tools/flash_cardputer.sh --full  # whole image: new boards; ERASES settings
 ```
 
 ## Bjorn (Pi Zero W) × Cardputer Synthesis Bridge

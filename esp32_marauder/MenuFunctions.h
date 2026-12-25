@@ -25,6 +25,11 @@
 #include "settings.h"
 #include "MenuInputRepeat.h"
 
+#ifdef MARAUDER_CARDPUTER
+  #include "CardputerMenu.h"
+  #include "CardputerUI.h"
+#endif
+
 #ifdef HAS_BUTTONS
   #include "Switches.h"
   #if (U_BTN >= 0)
@@ -126,6 +131,7 @@ enum class MenuBuildKind : uint8_t {
   WIFI_GENERAL,
   BLUETOOTH_SNIFFER,
   BLUETOOTH_ATTACK,
+  CARDPUTER_SECTION,
 };
 
 // Individual Nodes of a menu
@@ -382,6 +388,58 @@ class MenuFunctions
     uint16_t attack_active_ap_index = 0;
     void releaseLazyMenu(Menu* menu);
     Menu* lazy_menu_release_pending = nullptr;
+
+    #ifdef MARAUDER_CARDPUTER
+      // Home screen and numbered sections. The layout is in CardputerMenu.cpp.
+      Menu section_menus[CardputerMenu::kSectionCount];
+      CardputerMenu::Section last_section = CardputerMenu::Section::Home;
+      CardputerMenu::KeyRepeat key_repeat;
+      bool keep_selection = false;  // The next changeMenu() returns to a menu
+      bool help_open = false;
+      char toast_text[34] = {};
+      uint32_t toast_ms = 0;
+      uint32_t last_screen_ms = 0;
+      char shown_hint[44] = {};
+      bool shown_hint_alert = false;
+      int shown_battery = -1;
+      CardputerUI::HomeStatus shown_status = {};
+
+      void setupSections();
+      Menu* sectionMenu(CardputerMenu::Section section);
+      int sectionOf(const Menu* menu) const;  // -1 when it isn't a section
+      bool atSection(CardputerMenu::Section section) const;
+      Menu* sourceMenu(CardputerMenu::Source source);
+      Menu* resolveMenu(Menu* menu);
+      void buildSection(Menu* menu);
+      const char* unavailableReason(const CardputerMenu::Item& item) const;
+      void openItem(const CardputerMenu::Item& item);
+      void runTool(const CardputerMenu::Item& item);
+
+      static bool hasBackRow(const Menu* menu);
+      uint16_t rowCount(const Menu* menu) const;
+      bool isPickList(const Menu* menu) const;
+      bool menuOnScreen() const;
+      int batteryPercent() const;
+      void drawMenu();
+      void drawMenuRow(uint16_t row, uint16_t label_offset = 0);
+      void drawMenuRows();
+      void currentHint(char* text, size_t size, bool& alert);
+      void currentHomeStatus(CardputerUI::HomeStatus& status);
+      void toast(const char* text);
+      void refreshMenuScreen(uint32_t now, bool force = false);
+
+      CardputerMenu::Key readKey(uint32_t now);
+      void waitForKeyRelease();
+      bool typeText(CardputerUI::TextEntry& entry, String& value);
+      String enterPassword(Menu* page);
+      void enterNames(Menu* page);
+      void handleMenuKey(CardputerMenu::Key key);
+      void handleToolKey(CardputerMenu::Key key);
+      void stopTool();
+      void nudgeTool(bool up);
+      void openSelected();
+      void goBack();
+    #endif
     void battery(bool initial = false);
     void battery2(bool initial = false);
     const char* callSetting(const char* key);
@@ -457,6 +515,12 @@ class MenuFunctions
     void main(uint32_t currentTime);
     void RunSetup();
     void orientDisplay();
+
+    #ifdef MARAUDER_CARDPUTER
+      void goHome();
+      void repaint();
+      bool isHelpOpen() const { return help_open; }
+    #endif
 };
 
 
