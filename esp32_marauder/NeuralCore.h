@@ -128,6 +128,7 @@ class NeuralCore {
     bool toggleMute();                             // Returns true when now muted
     bool hasLiveView() const;
     void openLiveView();
+    void closeLiveView() { hud_active = false; }
     const char* liveTitle() const;
     bool isRunningProfile(const char* name) const;
     bool startFromMenu(const char* profile);
@@ -183,6 +184,10 @@ class NeuralCore {
   uint32_t deauthTotal() const { return deauth_total; }
   uint32_t alertTotal() const { return alert_total; }
   String alertsJson() const;
+  // One device from the alert history, or null for an unused slot
+  const NeuralAlertDevice* alertDevice(uint8_t slot) const {
+    return slot < NM_ALERT_DEVICES_MAX && alert_devices[slot].count ? &alert_devices[slot] : nullptr;
+  }
 
   // Wall clock, set by the host over serial. 0 until then; lost at power-off.
   static uint32_t epochNow();

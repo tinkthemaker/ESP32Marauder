@@ -73,6 +73,8 @@ constexpr Item kItems[] = {
   tool(Section::WifiCapture, "SAE Commit", Source::WifiSniffer),
   tool(Section::WifiCapture, "Raw Capture", Source::WifiSniffer),
 
+  {Section::WifiNetwork, "Check for weak spots", "The Pi looks for open services", Action::PiCheck,
+   Section::WifiNetwork, Source::None, "", NEEDS_NOTHING},
   tool(Section::WifiNetwork, "Join WiFi", Source::WifiGeneral),
   tool(Section::WifiNetwork, "Join Saved WiFi", Source::WifiGeneral),
   tool(Section::WifiNetwork, "Manage Saved WiFi", Source::WifiGeneral),
@@ -249,7 +251,7 @@ bool sameName(const char* a, const char* b) {
   return a_len == b_len && strncmp(a, b, a_len) == 0;
 }
 
-const char kKeyChars[] = "?;.,/123456789(`*hHxXmMbBaA";
+const char kKeyChars[] = "?;.,/123456789(`*hHxXmMbBaA ";
 
 Key keyFromChar(char c) {
   if (c >= '1' && c <= '9')
@@ -268,6 +270,7 @@ Key keyFromChar(char c) {
     case 'b': case 'B': return Key::Screen;
     case 'a': case 'A': return Key::AutoStart;
     case '?': return Key::Help;
+    case ' ': return Key::Ask;
     default: return Key::Other;
   }
 }

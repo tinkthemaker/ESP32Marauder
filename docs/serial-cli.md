@@ -64,6 +64,7 @@ Bluetooth, GPS, Attacks, Device). The bottom line of each menu shows its keys.
 | `X` | Stop what is running |
 | `M` | Mute or unmute (`StealthAudio`) |
 | `B` | Screen off or on |
+| `Space` | Ask: type a question, or find a tool by name |
 | `?` | Show the keys |
 | `A` (in Monitor) | Start Patrol at power-on, on or off (sets `autorun`) |
 
@@ -80,6 +81,26 @@ A profile or mission opens the running screen when it starts (over USB too, unle
 the `AgentHud` setting is off) and returns to Home when it stops. `H` leaves it
 running and goes to the menus. Tools that draw their own screen, such as Packet
 Monitor, stop when you press `X` or `H`.
+
+### Ask
+
+`Space` opens a page to type on. `Enter` sends the question to Claude, or the model
+you chose on OpenRouter or Mistral, through the Pi hub, and `Tab` moves to the tools that fit the words you typed. Attacks, erasing and
+updates are never in that list. Without the Pi the list still works, and `Enter`
+saves the question for later.
+
+The model can't start, stop or check anything by itself. Each request opens **Allow
+this?** with what would happen, and only `Enter` on the last page allows it. `Del`
+says no. `X` cancels the whole question. If you leave the page, Home says when
+it needs you.
+
+**Wi-Fi > My network > Check for weak spots** checks the network the Pi is joined
+to. The first time, it asks whose network it is. For someone else's it wants to know
+who gave permission, how, and for how long. On a result, `S` adds it to
+`/neural_report.txt` on the SD card.
+
+The `hub` command carries these messages. It's written for the Pi, and
+[`hub/PROTOCOL.md`](../hub/PROTOCOL.md) describes it.
 
 ## File Transfer & SD Management
 

@@ -3,6 +3,7 @@
   #include <ff.h>
 #endif
 #include "NeuralCore.h"
+#include "AskScreen.h"
 #include "SdStreamProtocol.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/md5.h"
@@ -310,6 +311,9 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_ALERTS_CMD);
     Serial.println(HELP_CLOCK_CMD);
     Serial.println(HELP_SAY_CMD);
+    #ifdef MARAUDER_CARDPUTER
+      Serial.println(HELP_HUB_CMD);
+    #endif
     Serial.println(HELP_PROFILE_CMD);
     Serial.println(HELP_MISSION_CMD);
     Serial.println(HELP_WATCHLIST_CMD);
@@ -946,7 +950,11 @@ void CommandLine::runCommand(String input) {
           "\"spiffs-restore\",\"sd-stream\",\"sd-write\",\"sd-mgmt\","
           "\"autorun\",\"ping\",\"status\",\"ls-json\",\"list-json\","
           "\"ndjson-stream\",\"ble-jsonl\",\"profiles\",\"missions\","
-          "\"watchlist\",\"alerts\",\"clock\",\"say\",\"audio\",\"ir\",\"agent-hud\",\"bjorn-hud\",\"battery\",\"neopixel\"],"
+          "\"watchlist\",\"alerts\",\"clock\",\"say\",\"audio\",\"ir\",\"agent-hud\",\"bjorn-hud\",\"battery\",\"neopixel\""
+          #ifdef MARAUDER_CARDPUTER
+            ",\"hub-ask\""
+          #endif
+          "],"
           "\"backupPath\":\"/spiffs\"}\n",
           tx_field.c_str(), version_number.c_str()
         );
@@ -1226,6 +1234,18 @@ void CommandLine::runCommand(String input) {
     neural_obj.showMessage(text);
     Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"say\",\"status\":\"success\"}"));
   }
+  #ifdef MARAUDER_CARDPUTER
+    else if (cmd_args.get(0) == HUB_CMD) {
+      const char* problem = cmd_args.size() == 5
+          ? ask_obj.receive(cmd_args.get(1).c_str(), cmd_args.get(2).c_str(), cmd_args.get(3).c_str(),
+                            cmd_args.get(4).c_str())
+          : "ARGS_REQUIRED";
+      if (problem)
+        Serial.printf("@MARAUDER:{\"protocol\":1,\"command\":\"hub\",\"status\":\"error\",\"code\":\"%s\"}\n", problem);
+      else
+        Serial.println(F("@MARAUDER:{\"protocol\":1,\"command\":\"hub\",\"status\":\"success\"}"));
+    }
+  #endif
   else if (cmd_args.get(0) == BLELOG_CMD) {
     String act = cmd_args.size() > 1 ? cmd_args.get(1) : "status";
     act.toLowerCase();

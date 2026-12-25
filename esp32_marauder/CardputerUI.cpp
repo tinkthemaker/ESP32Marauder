@@ -215,7 +215,9 @@ void listRow(TFT_eSPI& tft, uint8_t row, const Row& item) {
   label[room] = '\0';
   text(tft, label, 17, y + 3, front, back);
   if (item.submenu) textRight(tft, CP_RIGHT, 228, y + 3, front, back);
-  else if (item.note[0]) textRight(tft, item.note, 228, y + 3, front, back);
+  else if (item.note[0])
+    textRight(tft, item.note, 228, y + 3,
+              item.selected || item.disabled || !item.note_color ? front : item.note_color, back);
 }
 
 void listScrollbar(TFT_eSPI& tft, uint16_t top, uint16_t count, uint16_t color) {
@@ -235,6 +237,40 @@ void listHint(TFT_eSPI& tft, const char* value, bool alert) {
   strncpy(line, value, sizeof(line) - 1);
   line[sizeof(line) - 1] = '\0';
   text(tft, line, 5, 107, alert ? kWhite : kSecondary, back);
+}
+
+void page(TFT_eSPI& tft, const char* title, int battery) {
+  tft.fillScreen(kBlack);
+  header(tft, title, battery);
+}
+
+void textLine(TFT_eSPI& tft, int16_t y, const char* value, Tone tone) {
+  static const uint16_t colors[] = {kGold, kAmber, kSecondary, kGreen};
+  char line[kLineChars + 1];
+  strncpy(line, value, kLineChars);
+  line[kLineChars] = '\0';
+  tft.fillRect(0, y, kWidth, 8, kBlack);
+  text(tft, line, 5, y, colors[static_cast<uint8_t>(tone)], kBlack);
+}
+
+void stepLine(TFT_eSPI& tft, uint8_t row, const char* value, bool done) {
+  const int16_t y = 36 + 13 * row;
+  char line[kLineChars - 1];
+  strncpy(line, value, sizeof(line) - 1);
+  line[sizeof(line) - 1] = '\0';
+  tft.fillRect(0, y, kWidth, 8, kBlack);
+  tft.fillRect(5, y + 1, 6, 6, done ? kGreen : kAmber);
+  text(tft, line, 16, y, kAmber, kBlack);
+}
+
+void inputBox(TFT_eSPI& tft, const char* value, bool active) {
+  constexpr size_t kShown = 36;
+  const size_t length = strlen(value);
+  tft.drawRect(3, 20, 234, 18, active ? kAmber : kLine);
+  tft.fillRect(4, 21, 232, 16, kBlack);
+  const int16_t end =
+      text(tft, length > kShown ? value + length - kShown : value, 8, 25, kGold, kBlack);
+  if (active) tft.fillRect(end, 25, 5, 8, kGold);
 }
 
 void textEntryValue(TFT_eSPI& tft, const TextEntry& entry) {
@@ -274,13 +310,14 @@ void help(TFT_eSPI& tft) {
     {"Enter", "Open or start"},
     {"Del", "Back one step"},
     {"H", "Home, or the running screen"},
+    {"Space", "Ask, or find a tool"},
     {"X", "Stop what is running"},
     {"M  B", "Mute, screen off"},
   };
   tft.fillScreen(kBlack);
   header(tft, "Keys", -1);
   for (uint8_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
-    const int16_t y = 21 + 14 * i;
+    const int16_t y = 20 + 12 * i;
     tft.fillRect(5, y - 2, width(rows[i].key) + 3, 11, kAmber);
     text(tft, rows[i].key, 7, y, kBlack, kAmber);
     text(tft, rows[i].label, 52, y, kAmber, kBlack);
