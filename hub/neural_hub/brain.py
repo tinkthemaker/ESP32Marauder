@@ -176,7 +176,7 @@ class Brain:
         known = {m.upper() for m in CVE_RE.findall(question.upper())}
         ai = self.config.ai
         for _ in range(MAX_ROUNDS):
-            self.progress(f"Asking {ai}")
+            self.progress(f"Asking {ai.replace('The', 'the')}")
             response = call(self.client, self.config, self.store, system=SYSTEM, tools=TOOLS,
                             messages=self.messages, cache_control={"type": "ephemeral"})
             if self.tools.cancel.is_set():

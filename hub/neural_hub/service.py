@@ -246,7 +246,7 @@ class Service:
         assert scan is not None
         waiting = False
         if scan["hosts"] and scan["report"] is None and not self.tools.cancel.is_set():
-            self._progress(f"Asking {self.config.ai}")
+            self._progress(f"Asking {self.config.ai.replace('The', 'the')}")
             try:
                 scan["report"] = write_report(self.client, self.config, self.store, self.tools, scan)
                 self.store.save_report(scan_id, scan["report"])

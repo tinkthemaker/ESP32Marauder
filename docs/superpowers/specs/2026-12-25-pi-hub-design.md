@@ -49,5 +49,5 @@ that start on the Cardputer, and its web API accepts commands without a password
 
 ## Later steps
 
-Joining Wi-Fi from the Cardputer, safe
-shutdown, nightly checks, an optional e-ink status screen, a phone page.
+Joining Wi-Fi from the Cardputer, safe shutdown, nightly checks, an optional e-ink
+status screen, a phone page.
