@@ -27,8 +27,8 @@ if [ ! -f "$settings" ]; then
   case "${provider:-claude}" in claude|openrouter|mistral) ;; *) echo "Type claude, openrouter or mistral." >&2; exit 1;; esac
   install -m 600 "$here/deploy/settings.env" "$settings"
   sed -i "s/^NEURAL_HUB_PROVIDER=.*/NEURAL_HUB_PROVIDER=${provider:-claude}/" "$settings"
-  read -rp "Is an Adafruit Mini PiTFT 1.14 inch screen fitted? [y/N] " screen
-  case "$screen" in y|Y|yes) sed -i "s/^NEURAL_HUB_DISPLAY=.*/NEURAL_HUB_DISPLAY=minipitft-1.14/" "$settings";; esac
+  read -rp "Is an Adafruit Mini PiTFT 1.3 inch screen fitted? [y/N] " screen
+  case "$screen" in y|Y|yes) sed -i "s/^NEURAL_HUB_DISPLAY=.*/NEURAL_HUB_DISPLAY=minipitft-1.3/" "$settings";; esac
 fi
 
 # Each service has its own key file. The unused ones stay empty.
@@ -51,7 +51,7 @@ systemctl restart neural-hub
 
 # The screen is a separate service, so nothing here can stop the hub from running
 last_picture=/usr/lib/systemd/system-shutdown/neural-hub-display
-if grep -Eq '^NEURAL_HUB_DISPLAY="?minipitft-1.14"?[[:space:]]*$' "$settings"; then
+if grep -Eq '^NEURAL_HUB_DISPLAY="?minipitft-1.3"?[[:space:]]*$' "$settings"; then
   if apt-get install -y --no-install-recommends python3-pil python3-spidev python3-lgpio fonts-dejavu-core; then
     # SPI is the connection to the screen. It may be on already
     if [ ! -e /dev/spidev0.0 ] && command -v raspi-config >/dev/null; then raspi-config nonint do_spi 0 || true; fi

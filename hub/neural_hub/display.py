@@ -1,4 +1,4 @@
-"""The optional status screen: an Adafruit Mini PiTFT 1.14 inch (ST7789). A separate service, so the hub runs the same without it.
+"""The optional status screen: an Adafruit Mini PiTFT 1.3 inch (ST7789, 240x240). A separate service, so the hub runs the same without it.
 
   python3 -m neural_hub.display                      follow the hub
   python3 -m neural_hub.display --final poweroff     last picture, once the disk is safe

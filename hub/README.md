@@ -5,9 +5,12 @@ questions through Claude, OpenRouter or Mistral, runs network checks you approve
 
 **Status:** tested on a PC against a simulated Cardputer, a local stand-in for
 the Claude, OpenRouter and Mistral services, and real nmap on a private test network.
-Most of the tests have also passed on a Pi Zero WH. It hasn't run there as a service,
-with a real Cardputer, or against the real Claude, OpenRouter, Mistral and vulners.com
-services yet. The Cardputer needs firmware with the Ask screen (`Space` opens it).
+On a Pi Zero WH the hub has run as a service and completed a first network check from
+an SSH console (real nmap, ranked by the real Mistral service), and the TFT status
+screen renders on a Mini PiTFT 1.3. Not yet done: the Cardputer cabled to the Pi (the
+Ask firmware is flashed; it needs a micro-USB OTG adapter) and the Claude, OpenRouter
+and vulners.com services end-to-end. The Cardputer needs firmware with the Ask screen
+(`Space` opens it).
 
 ## Try it without a Pi
 
@@ -97,12 +100,12 @@ hub's own code. They're the same for every service and every model.
 
 ## TFT status screen (optional)
 
-An Adafruit Mini PiTFT 1.14 inch (ST7789, 240x135) on the GPIO header can show the
+An Adafruit Mini PiTFT 1.3 inch (ST7789, 240x240) on the GPIO header can show the
 network and its permission, a running check, how many findings need fixing, and when
 the Cardputer needs your OK. Fit it with the Pi switched off. It uses SPI0 with chip
 select on CE0, D/C on GPIO25 and the backlight on GPIO22.
 
-Set `NEURAL_HUB_DISPLAY` to `minipitft-1.14` or `off` in
+Set `NEURAL_HUB_DISPLAY` to `minipitft-1.3` or `off` in
 `/etc/neural-hub/settings.env` **before** running `install.sh` again — the installer
 sets the screen up only for that value and removes it for any other. It turns on SPI,
 the screen's connection, if it isn't on yet, and says when a restart is needed.
@@ -119,9 +122,11 @@ the screen's connection, if it isn't on yet, and says when a restart is needed.
 - Anyone nearby can read it. It shows the network's name and counts, with no addresses,
   device names or details of findings.
 
-The first picture may be shifted or cropped: `COL_START`, `ROW_START` and the MADCTL
-line in `neural_hub/tft.py` are the knobs to tune for your panel, and INVON if the
-colours look washed out.
+If a different panel's picture is shifted or cropped, its geometry lives in
+`/etc/neural-hub/tft.env`: `NEURAL_HUB_TFT_CASET_START/END`, `NEURAL_HUB_TFT_RASET_START/END`
+and `NEURAL_HUB_TFT_MADCTL` (rotation and mirroring). `NEURAL_HUB_TFT_INVON=0` if the
+colours look washed out or negative, `NEURAL_HUB_TFT_BGR=1` if red and blue are swapped.
+The defaults fit the 1.3 inch panel: 240x240, window rows 0..239, inversion on.
 
 To see why it's blank: `journalctl -u neural-hub-display`.
 
@@ -149,7 +154,8 @@ permission would then last longer than intended, so check the date on the visit 
 Environment variables, or lines in `settings.env` on the Pi: `NEURAL_HUB_PROVIDER`
 (`claude`), `NEURAL_HUB_MODEL` (Claude Opus 5.6, or Mistral Large 4 on Mistral;
 Anthropic keeps Opus 5.6 requests for 30 days), `NEURAL_HUB_EFFORT` (`medium` on those two), `NEURAL_HUB_DEVICE`
-(`auto`), `NEURAL_HUB_DISPLAY` (`off`, or `minipitft-1.14` when the TFT is fitted), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
+(`auto`), `NEURAL_HUB_DISPLAY` (`off`, or `minipitft-1.3` when the TFT is fitted), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
+Screen geometry overrides live in `/etc/neural-hub/tft.env` (`NEURAL_HUB_TFT_*`).
 
 ## Tests
 

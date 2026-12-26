@@ -88,8 +88,8 @@ class ScreenTests(unittest.TestCase):
 
     def test_long_names_stay_on_the_screen(self):
         image = draw(Page("Ready", ("W" * 32,) * 4), 0)
-        self.assertEqual(image.size, (240, 135))
-        self.assertEqual(image.crop((235, 32, 240, 135)).getextrema(), (1, 1))
+        self.assertEqual(image.size, (display.WIDTH, display.HEIGHT))
+        self.assertEqual(image.crop((display.WIDTH - 5, 32, display.WIDTH, display.HEIGHT)).getextrema(), (1, 1))
 
 
 class StatusTests(unittest.TestCase):

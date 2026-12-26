@@ -1,5 +1,5 @@
 [Unit]
-Description=TFT status screen for the Pi hub (Mini PiTFT 1.14)
+Description=TFT status screen for the Pi hub (Mini PiTFT 1.3)
 # Only a reader: the hub starts, stops and works without this service
 After=neural-hub.service
 ConditionPathExists=/dev/spidev0.0
@@ -16,6 +16,7 @@ Nice=10
 # The pin library keeps a small file in this folder
 RuntimeDirectory=neural-hub-display
 Environment=LG_WD=/run/neural-hub-display PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/neural-hub/tft.env
 
 DevicePolicy=closed
 DeviceAllow=/dev/spidev0.0 rw
