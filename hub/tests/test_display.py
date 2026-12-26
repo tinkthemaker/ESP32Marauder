@@ -6,7 +6,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from neural_hub import display, epaper
+from neural_hub import display
 from neural_hub.display import NO_HUB, NOT_YET, RESTARTING, SAFE, STARTING, Page, Screen, draw, final, page, read_status
 from neural_hub.status import StatusFile, last_check
 
@@ -71,17 +71,14 @@ class ScreenTests(unittest.TestCase):
         self.status = (self.status or READY) | changes
         return self.screen.step()
 
-    def test_refreshes_are_kept_rare(self):
+    def test_a_changed_page_is_drawn_at_once_and_an_unchanged_one_only_for_the_clock(self):
         self.assertTrue(self.screen.step())  # Starting
-        self.assertFalse(self.after(5))
-        self.assertTrue(self.after(10))
-        self.assertTrue(self.after(20, phase="checking", step="1-8 of 30"))
-        self.assertFalse(self.after(20, step="9-16 of 30"))
-        self.assertTrue(self.after(160))
-        self.assertTrue(self.after(20, phase="approval"))
-        self.assertTrue(self.after(20, phase="ready"))
-        self.assertFalse(self.after(3600))
-        self.assertTrue(self.after(24 * 3600))
+        self.assertTrue(self.after(5))  # Ready: a new page, drawn at once
+        self.assertFalse(self.after(5))  # the same page: wait for the clock
+        self.assertTrue(self.after(60))  # a minute on: redrawn so the corner clock ticks
+        self.assertTrue(self.after(1, phase="checking", step="1-8 of 30"))  # new title: at once
+        self.assertTrue(self.after(1, step="9-16 of 30"))  # same title, new lines: at once
+        self.assertFalse(self.after(1))  # unchanged again
 
     def test_a_hub_that_stops_is_not_called_starting(self):
         self.after(0)
@@ -91,49 +88,8 @@ class ScreenTests(unittest.TestCase):
 
     def test_long_names_stay_on_the_screen(self):
         image = draw(Page("Ready", ("W" * 32,) * 4), 0)
-        self.assertEqual(image.size, (250, 122))
-        self.assertEqual(image.crop((245, 32, 250, 122)).getextrema(), (1, 1))
-
-
-@unittest.skipUnless(Image, "Pillow isn't installed")
-class PanelTests(unittest.TestCase):
-    class Pins:
-        def __init__(self, stuck=False):
-            self.stuck, self.data, self.sent, self.closed = stuck, 0, [], False
-
-        def set(self, pin, level):
-            if pin == epaper.DATA:
-                self.data = level
-
-        def busy(self):
-            return self.stuck
-
-        def write(self, data):
-            self.sent.append((self.data, data))
-
-        def close(self):
-            self.closed = True
-
-    def test_a_dot_lands_in_the_right_bit(self):
-        image = Image.new("1", (250, 122), 1)
-        image.putpixel((3, 10), 0)
-        data = epaper.pack(image)
-        self.assertEqual((len(data), data[3 * 16 + 1]), (4000, 0xFF & ~(0x80 >> 2)))
-        self.assertEqual(sum(b != 0xFF for b in data), 1)
-
-    def test_it_draws_once_and_always_sleeps(self):
-        pins = self.Pins()
-        epaper.show(Image.new("1", (250, 122), 1), pins, lambda s: None)
-        commands = [d[0] for is_data, d in pins.sent if not is_data]
-        self.assertEqual((commands[0], commands[-4:]), (0x12, [0x24, 0x22, 0x20, 0x10]))
-        self.assertEqual(len(epaper.WAVEFORM), 70)
-        self.assertTrue(pins.closed)
-
-    def test_a_missing_panel_is_an_error_and_not_a_hang(self):
-        pins = self.Pins(stuck=True)
-        with self.assertRaisesRegex(RuntimeError, "doesn't answer"):
-            epaper.show(Image.new("1", (250, 122), 1), pins, lambda s: None)
-        self.assertTrue(pins.closed)
+        self.assertEqual(image.size, (240, 135))
+        self.assertEqual(image.crop((235, 32, 240, 135)).getextrema(), (1, 1))
 
 
 class StatusTests(unittest.TestCase):

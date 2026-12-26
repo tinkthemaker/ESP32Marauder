@@ -35,7 +35,7 @@ it scans the Wi-Fi network the computer is on, once you've recorded it with `/mi
    **Billing > Limits** in Mistral's Admin Panel. A Mistral key needs a
    [paid plan or credit](#mistral).
 3. Copy this repository to the Pi and run `sudo bash hub/deploy/install.sh`. It asks
-   which service to use, for its key, and whether the e-paper screen is fitted.
+   which service to use, for its key, and whether the TFT screen is fitted.
 4. Connect the Cardputer to the Pi's USB port (the one not marked PWR) with a
    micro-USB OTG adapter.
 
@@ -95,24 +95,33 @@ hub's own code. They're the same for every service and every model.
 - It uses Mistral's own message format, translated in `mistral.py` with nothing extra to
   install.
 
-## E-paper status screen (optional)
+## TFT status screen (optional)
 
-A Waveshare 2.13 inch e-Paper HAT marked **V2** on the back can show the network and
-its permission, a running check, how many findings need fixing, and when the
-Cardputer needs your OK. Fit it with the Pi switched off.
+An Adafruit Mini PiTFT 1.14 inch (ST7789, 240x135) on the GPIO header can show the
+network and its permission, a running check, how many findings need fixing, and when
+the Cardputer needs your OK. Fit it with the Pi switched off. It uses SPI0 with chip
+select on CE0, D/C on GPIO25 and the backlight on GPIO22.
 
-Set `NEURAL_HUB_DISPLAY` to `waveshare-2.13-v2` or `off` in
-`/etc/neural-hub/settings.env`, then run `install.sh` again. It turns on SPI, the
-screen's connection, if it isn't on yet, and says when a restart is needed.
+Set `NEURAL_HUB_DISPLAY` to `minipitft-1.14` or `off` in
+`/etc/neural-hub/settings.env` **before** running `install.sh` again — the installer
+sets the screen up only for that value and removes it for any other. It turns on SPI,
+the screen's connection, if it isn't on yet, and says when a restart is needed.
 
 - The screen is a separate service that only reads a status file. If it's missing or
   broken, the hub carries on.
-- It refreshes after a change of state, otherwise at most every 3 minutes and at least
-  once a day, as Waveshare advises. The time in the corner is when it was drawn.
+- It redraws as soon as the page changes and keeps its picture in its own memory. An
+  unchanged page is redrawn every minute so the corner clock keeps ticking. Pages are
+  drawn in the Cardputer's amber on near-black.
+- The backlight is the screen's only real power draw; `--clear` switches it off.
 - After `sudo poweroff` it says **Safe to unplug** once the disks can't be written any
-  more. Pulling the plug without that leaves the last picture on the screen.
+  more, and holds the page for a few seconds. Unlike an e-paper, a TFT loses its
+  picture the moment power goes, so watch it while the Pi powers down.
 - Anyone nearby can read it. It shows the network's name and counts, with no addresses,
   device names or details of findings.
+
+The first picture may be shifted or cropped: `COL_START`, `ROW_START` and the MADCTL
+line in `neural_hub/tft.py` are the knobs to tune for your panel, and INVON if the
+colours look washed out.
 
 To see why it's blank: `journalctl -u neural-hub-display`.
 
@@ -140,7 +149,7 @@ permission would then last longer than intended, so check the date on the visit 
 Environment variables, or lines in `settings.env` on the Pi: `NEURAL_HUB_PROVIDER`
 (`claude`), `NEURAL_HUB_MODEL` (Claude Opus 5.6, or Mistral Large 4 on Mistral;
 Anthropic keeps Opus 5.6 requests for 30 days), `NEURAL_HUB_EFFORT` (`medium` on those two), `NEURAL_HUB_DEVICE`
-(`auto`), `NEURAL_HUB_DISPLAY` (`off`), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
+(`auto`), `NEURAL_HUB_DISPLAY` (`off`, or `minipitft-1.14` when the TFT is fitted), `NEURAL_HUB_DB`, `NEURAL_HUB_KEY_FILE`.
 
 ## Tests
 

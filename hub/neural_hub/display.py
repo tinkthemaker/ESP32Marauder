@@ -1,8 +1,8 @@
-"""The optional e-paper screen. A separate service, so the hub runs the same without it.
+"""The optional status screen: an Adafruit Mini PiTFT 1.14 inch (ST7789). A separate service, so the hub runs the same without it.
 
   python3 -m neural_hub.display                      follow the hub
   python3 -m neural_hub.display --final poweroff     last picture, once the disk is safe
-  python3 -m neural_hub.display --clear              white, before the screen is put away
+  python3 -m neural_hub.display --clear              blank, backlight off, before the screen is put away
   python3 -m neural_hub.display --preview FILE.png   draw to a file (reads the hub's status)
 
 It uses the system's Python: Raspberry Pi OS builds its screen libraries for the Pi Zero.
@@ -18,16 +18,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .epaper import HEIGHT, WIDTH, show
+from .tft import HEIGHT, WIDTH, REFRESH, backlight, show
 
 log = logging.getLogger("neural_hub.display")
 STATUS = Path("/run/neural-hub/status.json")
 STALE_S = 180  # The hub rewrites its file every minute
 STARTING_S = 180  # A Pi Zero needs a while to load the hub
 POLL_S = 2.0
-# Waveshare asks for 3 minutes between refreshes and one at least every day. A new state is
-# worth an earlier one, because "Needs your OK" is useless 3 minutes late.
-SAME_STATE_S, NEW_STATE_S, DAILY_S = 180, 15, 24 * 3600
+FINAL_HOLD_S = 5.0  # A TFT loses its picture when power goes; hold the last page a moment
+# The TFT redraws instantly and keeps its picture in its own memory, so a changed page is
+# drawn at the next poll. An unchanged page is redrawn only often enough for the corner
+# clock to keep ticking. The waits come from the panel module.
+SAME_PAGE_S, SAME_TITLE_S, NEW_PAGE_S = REFRESH["same"], REFRESH["same_title"], REFRESH["new"]
 FONTS = Path("/usr/share/fonts/truetype/dejavu")
 
 
@@ -35,7 +37,7 @@ FONTS = Path("/usr/share/fonts/truetype/dejavu")
 class Page:
     title: str
     lines: tuple[str, ...] = ()
-    stamp: bool = True  # E-paper keeps old pictures, so say when this one was drawn
+    stamp: bool = True  # Say when this page was drawn
 
 
 STARTING = Page("Starting", ("The hub is loading.", "This takes a minute or two."))
@@ -94,7 +96,7 @@ def draw(content: Page, now: float) -> Any:
 
     image = Image.new("1", (WIDTH, HEIGHT), 1)
     canvas = ImageDraw.Draw(image)
-    canvas.fontmode = "1"  # No grey edges: the panel has only black and white
+    canvas.fontmode = "1"  # No grey edges: the page is 1-bit; tft.show colourises it
     title = ImageFont.truetype(str(FONTS / "DejaVuSans-Bold.ttf"), 22)
     body = ImageFont.truetype(str(FONTS / "DejaVuSans.ttf"), 15)
     small = ImageFont.truetype(str(FONTS / "DejaVuSans.ttf"), 11)
@@ -132,7 +134,7 @@ class Screen:
         self._seen_hub = self._seen_hub or status is not None
         new = page(status, not self._seen_hub and now - self._started < STARTING_S)
         same_state = self._shown is not None and new.title == self._shown.title
-        wait = DAILY_S if new == self._shown else SAME_STATE_S if same_state else NEW_STATE_S
+        wait = SAME_PAGE_S if new == self._shown else SAME_TITLE_S if same_state else NEW_PAGE_S
         if now - self._at < wait:
             return False
         self._put(draw(new, time.time()))
@@ -164,15 +166,19 @@ def final(action: str, mounts: str) -> Page:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="neural_hub.display")
     parser.add_argument("--final", metavar="ACTION", help="draw the last picture for poweroff, halt or reboot")
-    parser.add_argument("--clear", action="store_true", help="leave the screen white")
+    parser.add_argument("--clear", action="store_true", help="blank the screen and switch the backlight off")
     parser.add_argument("--preview", metavar="FILE", help="draw to a picture file")
     options = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if options.clear:
         from PIL import Image
         show(Image.new("1", (WIDTH, HEIGHT), 1))
+        backlight(False)
     elif options.final:
         show(draw(final(options.final, Path("/proc/mounts").read_text(encoding="utf-8")), time.time()))
+        # A TFT loses its picture the moment power goes, unlike an e-paper. Hold the last
+        # page so it can still be read while the Pi finishes powering off.
+        time.sleep(FINAL_HOLD_S)
     elif options.preview:
         draw(page(read_status()), time.time()).save(options.preview)
     else:

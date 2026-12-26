@@ -1,5 +1,5 @@
 [Unit]
-Description=E-paper status screen for the Pi hub
+Description=TFT status screen for the Pi hub (Mini PiTFT 1.14)
 # Only a reader: the hub starts, stops and works without this service
 After=neural-hub.service
 ConditionPathExists=/dev/spidev0.0

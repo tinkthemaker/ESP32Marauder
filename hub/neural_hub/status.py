@@ -1,7 +1,7 @@
 """What the hub is doing, kept in a small file for an optional screen to read.
 
 The screen runs as its own service and can't ask the hub for anything. The file holds
-only what the screen may show, because anyone nearby can read an e-paper display.
+only what the screen may show, because anyone nearby can read the display.
 """
 
 from __future__ import annotations
